@@ -44,11 +44,12 @@ There is no ESLint setup.
 | Path                         | Purpose                                                       |
 | ---------------------------- | ------------------------------------------------------------- |
 | `front/pages/`               | `_document.tsx` (`<html lang>`, icons), `_app.tsx` (providers, SW registration), `index.tsx` (router) |
-| `front/components/<feature>` | UI by feature: `starter`, `game-init`, `round`, `game-settings`, `header`, `dark-mode`, `seo`; shared primitives in `ui/` |
+| `front/components/<feature>` | UI by feature: `starter`, `game-init`, `round`, `game-settings`, `player-photo`, `header`, `dark-mode`, `seo`; shared primitives in `ui/` |
 | `front/helpers/redux/`       | Global store: React Context + `useReducer`. **Not Redux**, despite the name |
 | `front/helpers/redux/round/` | Per-round store (roles, words, votes, Mr. White guess)        |
 | `front/helpers/undercover/`  | Pure game rules: win conditions, max undercovers, setup validation |
 | `front/helpers/player/`      | Pure player helpers: initials, name validation, avatar colors |
+| `front/helpers/photo/`       | Player photos: crops a camera frame or image file to a small JPEG data URL |
 | `front/helpers/words/`       | Word pair database `words-i18n.json` (432 pairs, FR/EN/ES) + guide |
 | `front/helpers/seo/`         | SEO metadata (site URL, title, description), JSON-LD builder |
 | `front/types/`               | `Player` (persisted across rounds), `PlayerRound` (one round) |
@@ -84,6 +85,9 @@ words is the civilian one. The round store keeps `wordPairIndex` / `validWordInd
   `OPEN_UNDERCOVER_STATE` and restored for 24h. `HYDRATE` merges the saved state over
   `initialState`, so **every new `State` field needs a default in `initialState`**, and
   renaming or retyping a field must still work with old saved data.
+- **Player photos** are stored in `Player.photo` as data URLs, so they live in
+  `localStorage` with the rest of the state (about 5 MB in total). Always go through
+  `helpers/photo`, which shrinks them. `Avatar` looks the photo up by player name.
 - **Keep game rules pure.** Put them in `helpers/undercover/` and test them there.
   Components should not re-implement win or setup checks.
 - **Styling:** Tailwind 4 is configured in CSS. There is no `tailwind.config.js`. Theme
@@ -124,8 +128,8 @@ Markdown files are excluded (see `front/.prettierignore`).
 - `bun test` with `bun:test` (`describe` / `test` / `expect`). Test files sit next to
   the code as `*.test.ts`.
 - Only pure modules are covered (`helpers/undercover`, `helpers/player`,
-  `helpers/words`). There is no React or DOM test setup. Verify UI changes in the
-  browser.
+  `helpers/photo`, `helpers/seo`, `helpers/words`). There is no React or DOM test
+  setup. Verify UI changes in the browser.
 
 ## Git
 
