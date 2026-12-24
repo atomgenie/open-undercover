@@ -73,6 +73,13 @@ interface SetPlayerLanguage {
     language: Language
 }
 
+interface SetPlayerPhoto {
+    type: "SET_PLAYER_PHOTO"
+    playerName: string
+    /** Leave out to remove the photo */
+    photo?: string
+}
+
 export type Actions =
     | CleanAction
     | InitAction
@@ -88,4 +95,5 @@ export type Actions =
     | AddScore
     | HydrateAction
     | SetPlayerLanguage
+    | SetPlayerPhoto
     | RestartRound

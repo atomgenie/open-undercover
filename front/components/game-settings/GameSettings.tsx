@@ -14,7 +14,7 @@ import {
 import { Undercovers } from "components/game-init/components/Undercovers"
 import { MrWhiteToggle } from "components/game-init/components/MrWhiteToggle"
 import { MrWhiteGuessToggle } from "components/game-init/components/MrWhiteGuessToggle"
-import { Avatar } from "components/ui/Avatar"
+import { PlayerPhotoButton } from "components/player-photo/PlayerPhotoButton"
 
 interface props {
     open: boolean
@@ -205,7 +205,7 @@ export const GameSettings: React.FC<props> = ({ open, onClose }) => {
                                             <FiChevronDown />
                                         </button>
                                     </div>
-                                    <Avatar name={player.name} size="sm" />
+                                    <PlayerPhotoButton player={player} />
                                     <div className="flex-grow min-w-0 truncate font-bold">
                                         {player.name}
                                     </div>

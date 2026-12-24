@@ -147,6 +147,15 @@ const reducer: Reducer<State, Actions> = (state, action) => {
                         : player,
                 ),
             }
+        case "SET_PLAYER_PHOTO":
+            return {
+                ...state,
+                players: state.players.map(player =>
+                    player.name === action.playerName
+                        ? { ...player, photo: action.photo }
+                        : player,
+                ),
+            }
         case "ADD_SCORE":
             return {
                 ...state,
@@ -198,7 +207,12 @@ export const StoreProvider: React.FC<PropsWithChildren> = ({ children }) => {
             state,
             timestamp: new Date().getTime(),
         }
-        localStorage.setItem("OPEN_UNDERCOVER_STATE", JSON.stringify(saveData))
+        try {
+            localStorage.setItem("OPEN_UNDERCOVER_STATE", JSON.stringify(saveData))
+        } catch (e) {
+            // Storage full (photos add up): the game goes on, only unsaved
+            console.error("Failed to save state", e)
+        }
     }, [state])
 
     return (

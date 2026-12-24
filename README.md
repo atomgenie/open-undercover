@@ -76,12 +76,14 @@ open-undercover/
 │   │   ├── game-init/          # Player setup & game configuration
 │   │   ├── game-settings/      # In-game settings sheet
 │   │   ├── header/             # App header
+│   │   ├── player-photo/       # Camera dialog for player photos
 │   │   ├── round/              # Round logic (distribution, voting, conclusion)
 │   │   ├── starter/            # Start screen
 │   │   └── ui/                 # Shared UI primitives
 │   ├── helpers/                # Utilities & state management
 │   │   ├── redux/              # Global store (React Context + useReducer)
 │   │   ├── player/             # Player helpers
+│   │   ├── photo/              # Photo cropping & resizing
 │   │   ├── undercover/         # Game logic (win conditions, etc.)
 │   │   └── words/              # Word pair database
 │   ├── pages/                  # Next.js pages
@@ -96,6 +98,7 @@ open-undercover/
 
 ## Features
 
+- **Player photos** — tap a player's avatar to take a profile picture or choose one; photos never leave the device
 - **Dark mode** — toggle between light and dark themes
 - **PWA** — installable as a standalone app on mobile and desktop
 - **Persistent state** — game progress saved to localStorage (expires after 24h)

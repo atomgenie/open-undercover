@@ -3,7 +3,6 @@ import { useStoreState } from "helpers/redux"
 import { useMemo } from "react"
 
 const SIZES = {
-    xs: "h-7 w-7 text-xs border-2",
     sm: "h-9 w-9 text-sm border-2",
     md: "h-12 w-12 text-lg border-[2.5px]",
     lg: "h-20 w-20 text-3xl border-[2.5px]",
@@ -33,15 +32,21 @@ export const Avatar: React.FC<props> = ({
         [name, players],
     )
 
+    const photo = players.find(player => player.name === name)?.photo
+
     return (
         <div
             aria-hidden="true"
-            className={`${SIZES[size]} flex-shrink-0 rounded-full border-ink text-ink font-extrabold flex items-center justify-center select-none ${
+            className={`${SIZES[size]} flex-shrink-0 rounded-full overflow-hidden border-ink text-ink font-extrabold flex items-center justify-center select-none ${
                 dimmed ? "grayscale opacity-70" : ""
             } ${className}`}
             style={{ backgroundColor: color }}
         >
-            {getInitials(name)}
+            {photo ? (
+                <img src={photo} alt="" className="h-full w-full object-cover" />
+            ) : (
+                getInitials(name)
+            )}
         </div>
     )
 }
