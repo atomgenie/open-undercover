@@ -1,3 +1,4 @@
+import { useStoreDispatch, useStoreState } from "helpers/redux"
 import { useRoundDispatcher, useRoundState } from "helpers/redux/round"
 import { useEffect, useMemo, useState } from "react"
 import { getRoleColor, getRoleLabel, VotePlayer } from "./VotePlayer"
@@ -8,12 +9,15 @@ import {
     getUndercoverAlive,
     isCivilsWin,
     isUndercoversWin,
+    pickStarter,
 } from "helpers/undercover"
 import confetti from "canvas-confetti"
 import { FiArrowRight, FiX } from "react-icons/fi"
 import { BottomBar } from "components/ui/BottomBar"
 
 export const Vote: React.FC = () => {
+    const { players } = useStoreState()
+    const storeDispatch = useStoreDispatch()
     const roundState = useRoundState()
     const roundDispatch = useRoundDispatcher()
 
@@ -21,12 +25,10 @@ export const Vote: React.FC = () => {
     const [revealed, setRevealed] = useState<string | null>(null)
     const [guessResult, setGuessResult] = useState<MrWhiteGuessResult | null>(null)
 
-    // A new player opens the discussion after each vote, picked among living players
+    // A new player opens the discussion after each vote. Those who haven't started
+    // lately are favored, and Mr. White is never picked
     const playerStart = useMemo(() => {
-        const alive = roundState.players.filter(p => p.alive)
-        const eligible = alive.filter(p => !p.isMrWhite)
-        const pool = eligible.length > 0 ? eligible : alive
-        return pool[Math.trunc(Math.random() * pool.length)]
+        return pickStarter(roundState.players, players)
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [roundState.voteNuber, roundState.players.length])
 
@@ -52,6 +54,16 @@ export const Vote: React.FC = () => {
     }, [nbUndercoversAlive, mrWhiteWin, isGuessing])
 
     const isOver = isWin || isLoose
+
+    // Only count starters who really open a discussion, not picks made as the round ends
+    const starterName = isOver || isGuessing ? undefined : playerStart?.name
+
+    useEffect(() => {
+        if (starterName) {
+            storeDispatch({ type: "RECORD_STARTER", playerName: starterName })
+        }
+        // The same player can start twice in a row: voteNuber makes both count
+    }, [starterName, roundState.voteNuber])
 
     useEffect(() => {
         if (isWin) {

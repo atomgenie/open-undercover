@@ -47,7 +47,7 @@ There is no ESLint setup.
 | `front/components/<feature>` | UI by feature: `starter`, `game-init`, `round`, `game-settings`, `player-photo`, `header`, `dark-mode`, `seo`; shared primitives in `ui/` |
 | `front/helpers/redux/`       | Global store: React Context + `useReducer`. **Not Redux**, despite the name |
 | `front/helpers/redux/round/` | Per-round store (roles, words, votes, Mr. White guess)        |
-| `front/helpers/undercover/`  | Pure game rules: win conditions, max undercovers, setup validation |
+| `front/helpers/undercover/`  | Pure game rules: win conditions, max undercovers, setup validation, weighted starter pick |
 | `front/helpers/player/`      | Pure player helpers: initials, name validation, avatar colors |
 | `front/helpers/photo/`       | Player photos: crops a camera frame or image file to a small JPEG data URL |
 | `front/helpers/words/`       | Word pair database `words-i18n.json` (432 pairs, FR/EN/ES) + guide |
