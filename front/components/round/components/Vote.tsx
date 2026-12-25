@@ -1,7 +1,8 @@
 import { useRoundDispatcher, useRoundState } from "helpers/redux/round"
 import { useEffect, useMemo, useState } from "react"
 import { getRoleColor, getRoleLabel, VotePlayer } from "./VotePlayer"
-import { MrWhiteGuess } from "./MrWhiteGuess"
+import { MrWhiteGuess, MrWhiteGuessResult } from "./MrWhiteGuess"
+import { RevealDialog } from "./RevealDialog"
 import {
     getCivilsAlive,
     getUndercoverAlive,
@@ -11,7 +12,6 @@ import {
 import confetti from "canvas-confetti"
 import { FiArrowRight, FiX } from "react-icons/fi"
 import { BottomBar } from "components/ui/BottomBar"
-import { Avatar } from "components/ui/Avatar"
 
 export const Vote: React.FC = () => {
     const roundState = useRoundState()
@@ -19,6 +19,7 @@ export const Vote: React.FC = () => {
 
     const [selected, setSelected] = useState<string | null>(null)
     const [revealed, setRevealed] = useState<string | null>(null)
+    const [guessResult, setGuessResult] = useState<MrWhiteGuessResult | null>(null)
 
     // A new player opens the discussion after each vote, picked among living players
     const playerStart = useMemo(() => {
@@ -106,31 +107,47 @@ export const Vote: React.FC = () => {
 
     return (
         <div className="flex-grow flex flex-col overflow-hidden">
-            <MrWhiteGuess />
-            {revealedPlayer && !roundState.mrWhiteGuessing && (
-                <div
-                    className="fixed inset-0 z-40 bg-ink/60 flex items-center justify-center p-6 animate-fade-in"
-                    onClick={() => setRevealed(null)}
-                    role="dialog"
-                    aria-modal="true"
-                    aria-label={`${revealedPlayer.name} was ${getRoleLabel(revealedPlayer)}`}
+            <MrWhiteGuess onGuess={setGuessResult} />
+            {/* When the guess ends the round, the outcome banner takes over */}
+            {guessResult && !isOver && (
+                <RevealDialog
+                    playerName={guessResult.playerName}
+                    label={`${guessResult.playerName} ${guessResult.isCorrect ? "guessed the word" : "didn't guess the word"}, the game continues`}
+                    onClose={() => setGuessResult(null)}
                 >
-                    <div className="pop-card bg-surface text-fg w-full max-w-xs p-6 flex flex-col items-center gap-3 text-center animate-pop-in">
-                        <Avatar name={revealedPlayer.name} size="lg" dimmed />
-                        <span className="text-lg font-bold">
-                            {revealedPlayer.name} was…
-                        </span>
-                        <span
-                            className={`${getRoleColor(revealedPlayer)} text-ink pop-border pop-shadow rounded-xl px-4 py-1 text-3xl font-extrabold uppercase tracking-tight animate-stamp`}
-                            style={{ animationDelay: "0.25s" }}
-                        >
-                            {getRoleLabel(revealedPlayer)}
-                        </span>
-                        <span className="text-sm text-muted font-semibold mt-2">
-                            Tap anywhere to continue
-                        </span>
-                    </div>
-                </div>
+                    <span className="text-lg font-bold">
+                        {guessResult.playerName}{" "}
+                        {guessResult.isCorrect
+                            ? "guessed the word!"
+                            : "didn't guess the word!"}
+                    </span>
+                    <span
+                        className={`${guessResult.isCorrect ? "bg-pop-mint" : "bg-pop-red"} text-ink pop-border pop-shadow rounded-xl px-4 py-1 text-3xl font-extrabold uppercase tracking-tight animate-stamp`}
+                        style={{ animationDelay: "0.25s" }}
+                    >
+                        {guessResult.isCorrect ? "Correct" : "Wrong"}
+                    </span>
+                    <span className="font-bold mt-1">
+                        {guessResult.isCorrect
+                            ? "But the game continues…"
+                            : "The game continues…"}
+                    </span>
+                </RevealDialog>
+            )}
+            {revealedPlayer && !roundState.mrWhiteGuessing && (
+                <RevealDialog
+                    playerName={revealedPlayer.name}
+                    label={`${revealedPlayer.name} was ${getRoleLabel(revealedPlayer)}`}
+                    onClose={() => setRevealed(null)}
+                >
+                    <span className="text-lg font-bold">{revealedPlayer.name} was…</span>
+                    <span
+                        className={`${getRoleColor(revealedPlayer)} text-ink pop-border pop-shadow rounded-xl px-4 py-1 text-3xl font-extrabold uppercase tracking-tight animate-stamp`}
+                        style={{ animationDelay: "0.25s" }}
+                    >
+                        {getRoleLabel(revealedPlayer)}
+                    </span>
+                </RevealDialog>
             )}
 
             <div className="flex-grow overflow-y-auto">

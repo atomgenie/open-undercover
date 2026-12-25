@@ -2,12 +2,23 @@ import { useRoundDispatcher, useRoundState } from "helpers/redux/round"
 import { Language, WORDS } from "helpers/words"
 import { useState } from "react"
 
-export const MrWhiteGuess: React.FC = () => {
+export interface MrWhiteGuessResult {
+    playerName: string
+    isCorrect: boolean
+}
+
+interface props {
+    onGuess: (result: MrWhiteGuessResult) => void
+}
+
+export const MrWhiteGuess: React.FC<props> = ({ onGuess }) => {
     const roundState = useRoundState()
     const roundDispatch = useRoundDispatcher()
     const [guess, setGuess] = useState("")
 
-    if (!roundState.mrWhiteGuessing) {
+    const playerName = roundState.mrWhiteGuessing
+
+    if (!playerName) {
         return null
     }
 
@@ -26,6 +37,8 @@ export const MrWhiteGuess: React.FC = () => {
         } else {
             roundDispatch({ type: "MW_GUESS_WRONG" })
         }
+
+        onGuess({ playerName, isCorrect })
     }
 
     return (
@@ -44,11 +57,11 @@ export const MrWhiteGuess: React.FC = () => {
                         id="mr-white-title"
                         className="text-3xl font-extrabold tracking-tight"
                     >
-                        Busted, {roundState.mrWhiteGuessing}!
+                        Busted, {playerName}!
                     </h2>
                     <p className="font-semibold">
                         {roundState.continueAfterMrWhiteGuess
-                            ? "You were Mr. White. Guess the civilians' word for bonus points. The answer stays secret until the results."
+                            ? "You were Mr. White. Guess the civilians' word for bonus points."
                             : "You were Mr. White. Guess the civilians' word to steal the win."}
                     </p>
                 </div>

@@ -27,7 +27,7 @@ export const MrWhiteGuessToggle: React.FC = () => {
                 </span>
                 <span className="text-xs font-bold text-muted">
                     {continueAfterMrWhiteGuess
-                        ? "A right guess scores bonus points, the round goes on. Revealed in the results."
+                        ? "A right guess scores bonus points, the round goes on."
                         : "A right guess ends the round: Mr. White wins."}
                 </span>
             </span>
