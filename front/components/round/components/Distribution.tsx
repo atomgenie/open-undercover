@@ -12,7 +12,7 @@ import { PlayerRound } from "types/player"
  * What the current player's card shows:
  * - `cover`: whose turn it is, before the word was seen
  * - `word`: the secret word
- * - `seen`: the word is hidden again, and the phone goes to the next player
+ * - `seen`: the word is hidden again, the next tap goes to the next player
  */
 type CardStep = "cover" | "word" | "seen"
 
@@ -203,28 +203,19 @@ export const Distribution: React.FC = () => {
                                 />
                                 {isSeen ? (
                                     <>
-                                        <span className="font-bold break-words max-w-full">
+                                        <Avatar
+                                            name={currentPlayer.name}
+                                            size="xl"
+                                            className="pop-shadow"
+                                        />
+                                        <span className="text-4xl font-extrabold tracking-tight break-words max-w-full">
                                             All set, {currentPlayer.name}!
                                         </span>
-                                        {nextPlayer ? (
-                                            <>
-                                                <span className="text-xs font-extrabold uppercase tracking-widest">
-                                                    Pass the phone to
-                                                </span>
-                                                <Avatar
-                                                    name={nextPlayer.name}
-                                                    size="xl"
-                                                    className="pop-shadow"
-                                                />
-                                                <span className="text-4xl font-extrabold tracking-tight break-words max-w-full">
-                                                    {nextPlayer.name}
-                                                </span>
-                                            </>
-                                        ) : (
-                                            <span className="text-4xl font-extrabold tracking-tight">
-                                                Everyone has their word
-                                            </span>
-                                        )}
+                                        <span className="font-semibold">
+                                            {nextPlayer
+                                                ? "Your word is hidden"
+                                                : "Everyone has their word"}
+                                        </span>
                                         <button
                                             className="relative mt-4 min-h-11 max-w-full px-4 break-words text-sm font-bold underline underline-offset-4"
                                             onClick={handleReveal}
