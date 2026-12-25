@@ -3,6 +3,7 @@ import { useRoundDispatcher, useRoundState } from "helpers/redux/round"
 import { Language, LANGUAGE_LABELS, WORDS } from "helpers/words"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { FiCheck, FiEye } from "react-icons/fi"
+import { PlayerPhotoButton } from "components/player-photo/PlayerPhotoButton"
 import { Avatar } from "components/ui/Avatar"
 import { BottomBar } from "components/ui/BottomBar"
 import { PlayerRound } from "types/player"
@@ -159,31 +160,43 @@ export const Distribution: React.FC = () => {
                         }`}
                     >
                         <div className="flip-card-inner">
-                            <button
+                            <div
                                 className="flip-card-face pop-card bg-surface text-fg flex flex-col items-center justify-center gap-4 p-6 text-center w-full"
-                                onClick={handleNext}
-                                aria-label={`Reveal ${currentPlayer.name}'s word`}
-                                tabIndex={isFlipped ? -1 : 0}
-                                aria-hidden={isFlipped}
+                                inert={isFlipped}
                             >
+                                {/* Covers the card. A sibling of the photo button, as
+                                    buttons can't be nested */}
+                                <button
+                                    className="absolute inset-0 rounded-[inherit]"
+                                    onClick={handleNext}
+                                    aria-label={`Reveal ${currentPlayer.name}'s word`}
+                                />
                                 <span className="text-xs font-extrabold uppercase tracking-widest text-muted">
                                     Pass the phone to
                                 </span>
-                                <Avatar
-                                    name={currentPlayer.name}
-                                    size="xl"
-                                    className="pop-shadow"
-                                />
+                                {currentPlayerGlobal ? (
+                                    <PlayerPhotoButton
+                                        player={currentPlayerGlobal}
+                                        size="xl"
+                                        className="pop-shadow"
+                                    />
+                                ) : (
+                                    <Avatar
+                                        name={currentPlayer.name}
+                                        size="xl"
+                                        className="pop-shadow"
+                                    />
+                                )}
                                 <span className="text-4xl font-extrabold tracking-tight break-words max-w-full">
                                     {currentPlayer.name}
                                 </span>
                                 <span className="text-muted font-semibold">
                                     Make sure nobody else is looking 👀
                                 </span>
-                                <span className="mt-4 bg-pop-yellow text-ink border-2 border-ink rounded-full px-4 py-1.5 font-extrabold text-sm animate-wiggle">
+                                <span className="pointer-events-none mt-4 bg-pop-yellow text-ink border-2 border-ink rounded-full px-4 py-1.5 font-extrabold text-sm animate-wiggle">
                                     Tap to flip the card
                                 </span>
-                            </button>
+                            </div>
 
                             <div
                                 className="flip-card-face flip-card-back pop-card bg-pop-yellow text-ink flex flex-col items-center justify-center gap-5 p-6 text-center cursor-pointer"
