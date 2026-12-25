@@ -98,7 +98,7 @@ open-undercover/
 
 ## Features
 
-- **Player photos** — tap a player's avatar to take a profile picture or choose one; photos never leave the device
+- **Player photos** — tap a player's avatar to take a profile picture or choose one, during setup, while passing the phone around or from the settings; photos never leave the device
 - **Dark mode** — toggle between light and dark themes
 - **PWA** — installable as a standalone app on mobile and desktop
 - **Persistent state** — game progress saved to localStorage (expires after 24h)

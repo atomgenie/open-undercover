@@ -2,12 +2,22 @@ import { useStoreDispatch, useStoreState } from "helpers/redux"
 import { useRoundDispatcher, useRoundState } from "helpers/redux/round"
 import { Language, LANGUAGE_LABELS, WORDS } from "helpers/words"
 import { useEffect, useMemo, useRef, useState } from "react"
-import { FiCheck, FiEye } from "react-icons/fi"
+import { FiArrowRight, FiCheck, FiEye } from "react-icons/fi"
+import { PlayerPhotoButton } from "components/player-photo/PlayerPhotoButton"
 import { Avatar } from "components/ui/Avatar"
 import { BottomBar } from "components/ui/BottomBar"
 import { PlayerRound } from "types/player"
 
-const STEPS_PER_PLAYER = 2
+/**
+ * What the current player's card shows:
+ * - `cover`: whose turn it is, before the word was seen
+ * - `word`: the secret word
+ * - `seen`: the word is hidden again, the next tap goes to the next player
+ */
+type CardStep = "cover" | "word" | "seen"
+
+/** Taps this close to the last card change are double taps. Matches the flip duration */
+const DOUBLE_TAP_MS = 600
 
 export const Distribution: React.FC = () => {
     const { players, undercovers, mrWhite } = useStoreState()
@@ -15,11 +25,9 @@ export const Distribution: React.FC = () => {
     const roundDispatch = useRoundDispatcher()
     const storeDispatch = useStoreDispatch()
 
-    /** if 0: show the player 0 without his word. If 1, show the player 0 with his word
-     *  if 2: show the player 1 without his word. If 3, show the player 1 with his word
-     *  ...etc
-     */
-    const [showPlayer, setShowPlayer] = useState(0)
+    const [playerIndex, setPlayerIndex] = useState(0)
+    const [cardStep, setCardStep] = useState<CardStep>("cover")
+    const lastChange = useRef(0)
 
     // Capture the player list once at mount so language changes don't re-randomize roles.
     const initialPlayers = useRef(players)
@@ -66,13 +74,8 @@ export const Distribution: React.FC = () => {
         })
     }, [playersWithWord])
 
-    const currentPlayer = useMemo(() => {
-        if (roundState.players.length < Math.trunc(showPlayer / STEPS_PER_PLAYER)) {
-            return undefined
-        }
-
-        return roundState.players[Math.trunc(showPlayer / STEPS_PER_PLAYER)]
-    }, [roundState.players, showPlayer])
+    const currentPlayer: PlayerRound | undefined = roundState.players[playerIndex]
+    const nextPlayer: PlayerRound | undefined = roundState.players[playerIndex + 1]
 
     const currentPlayerGlobal = useMemo(() => {
         if (!currentPlayer) return undefined
@@ -99,21 +102,42 @@ export const Distribution: React.FC = () => {
         })
     }
 
+    const showStep = (step: CardStep) => {
+        lastChange.current = performance.now()
+        setCardStep(step)
+    }
+
+    const isDoubleTap = () => performance.now() - lastChange.current < DOUBLE_TAP_MS
+
+    const handleReveal = () => {
+        // A double tap on "next" must not reveal the next player's word
+        if (!isDoubleTap()) {
+            showStep("word")
+        }
+    }
+
+    // Never delayed: hiding the word is always safe
+    const handleHide = () => {
+        if (cardStep === "word") {
+            showStep("seen")
+        }
+    }
+
     const handleNext = () => {
-        if (showPlayer >= roundState.players.length * STEPS_PER_PLAYER - 1) {
+        // A double tap on "show" or "hide" must not skip the player's word
+        if (isDoubleTap()) {
+            return
+        }
+
+        if (!nextPlayer) {
             roundDispatch({
                 type: "NEXT_STEP",
             })
             return
         }
 
-        setShowPlayer(showPlayer + 1)
-    }
-
-    const handleHide = () => {
-        if (showPlayer % STEPS_PER_PLAYER === 1) {
-            setShowPlayer(showPlayer - 1)
-        }
+        setPlayerIndex(playerIndex + 1)
+        showStep("cover")
     }
 
     if (!currentPlayer) {
@@ -124,9 +148,8 @@ export const Distribution: React.FC = () => {
         )
     }
 
-    const playerIndex = Math.trunc(showPlayer / STEPS_PER_PLAYER)
-    const isFlipped = showPlayer % STEPS_PER_PLAYER === 1
-    const isLastPlayer = playerIndex === roundState.players.length - 1
+    const isFlipped = cardStep === "word"
+    const isSeen = cardStep === "seen"
 
     return (
         <div className="flex-grow flex flex-col overflow-hidden">
@@ -159,31 +182,77 @@ export const Distribution: React.FC = () => {
                         }`}
                     >
                         <div className="flip-card-inner">
-                            <button
-                                className="flip-card-face pop-card bg-surface text-fg flex flex-col items-center justify-center gap-4 p-6 text-center w-full"
-                                onClick={handleNext}
-                                aria-label={`Reveal ${currentPlayer.name}'s word`}
-                                tabIndex={isFlipped ? -1 : 0}
-                                aria-hidden={isFlipped}
+                            <div
+                                className={`flip-card-face pop-card flex flex-col items-center justify-center gap-4 p-6 text-center w-full ${
+                                    isSeen ? "bg-pop-mint text-ink" : "bg-surface text-fg"
+                                }`}
+                                inert={isFlipped}
                             >
-                                <span className="text-xs font-extrabold uppercase tracking-widest text-muted">
-                                    Pass the phone to
-                                </span>
-                                <Avatar
-                                    name={currentPlayer.name}
-                                    size="xl"
-                                    className="pop-shadow"
+                                {/* Covers the card. A sibling of the other buttons, as
+                                    buttons can't be nested */}
+                                <button
+                                    className="absolute inset-0 rounded-[inherit]"
+                                    onClick={isSeen ? handleNext : handleReveal}
+                                    aria-label={
+                                        !isSeen
+                                            ? `Reveal ${currentPlayer.name}'s word`
+                                            : nextPlayer
+                                              ? `Go to ${nextPlayer.name}'s card`
+                                              : "Go to the vote"
+                                    }
                                 />
-                                <span className="text-4xl font-extrabold tracking-tight break-words max-w-full">
-                                    {currentPlayer.name}
-                                </span>
-                                <span className="text-muted font-semibold">
-                                    Make sure nobody else is looking 👀
-                                </span>
-                                <span className="mt-4 bg-pop-yellow text-ink border-2 border-ink rounded-full px-4 py-1.5 font-extrabold text-sm animate-wiggle">
-                                    Tap to flip the card
-                                </span>
-                            </button>
+                                {isSeen ? (
+                                    <>
+                                        <Avatar
+                                            name={currentPlayer.name}
+                                            size="xl"
+                                            className="pop-shadow"
+                                        />
+                                        <span className="text-4xl font-extrabold tracking-tight break-words max-w-full">
+                                            All set, {currentPlayer.name}!
+                                        </span>
+                                        <span className="font-semibold">
+                                            {nextPlayer
+                                                ? "Your word is hidden"
+                                                : "Everyone has their word"}
+                                        </span>
+                                        <button
+                                            className="relative mt-4 min-h-11 max-w-full px-4 break-words text-sm font-bold underline underline-offset-4"
+                                            onClick={handleReveal}
+                                        >
+                                            See {currentPlayer.name}'s word again
+                                        </button>
+                                    </>
+                                ) : (
+                                    <>
+                                        <span className="text-xs font-extrabold uppercase tracking-widest text-muted">
+                                            Pass the phone to
+                                        </span>
+                                        {currentPlayerGlobal ? (
+                                            <PlayerPhotoButton
+                                                player={currentPlayerGlobal}
+                                                size="xl"
+                                                className="pop-shadow"
+                                            />
+                                        ) : (
+                                            <Avatar
+                                                name={currentPlayer.name}
+                                                size="xl"
+                                                className="pop-shadow"
+                                            />
+                                        )}
+                                        <span className="text-4xl font-extrabold tracking-tight break-words max-w-full">
+                                            {currentPlayer.name}
+                                        </span>
+                                        <span className="text-muted font-semibold">
+                                            Make sure nobody else is looking 👀
+                                        </span>
+                                        <span className="pointer-events-none mt-4 bg-pop-yellow text-ink border-2 border-ink rounded-full px-4 py-1.5 font-extrabold text-sm animate-wiggle">
+                                            Tap to flip the card
+                                        </span>
+                                    </>
+                                )}
+                            </div>
 
                             <div
                                 className="flip-card-face flip-card-back pop-card bg-pop-yellow text-ink flex flex-col items-center justify-center gap-5 p-6 text-center cursor-pointer"
@@ -241,7 +310,7 @@ export const Distribution: React.FC = () => {
                                     </>
                                 )}
                                 <span className="text-sm font-bold opacity-70">
-                                    Tap the card to hide it
+                                    Got it? Tap to hide
                                 </span>
                             </div>
                         </div>
@@ -250,23 +319,37 @@ export const Distribution: React.FC = () => {
             </div>
             <BottomBar>
                 <button
-                    className={`pop-border pop-shadow pop-press w-full h-14 rounded-2xl flex items-center justify-center gap-3 text-lg font-extrabold uppercase tracking-wide ${
-                        isFlipped ? "bg-pop-mint text-ink" : "bg-pop-purple text-white"
+                    className={`pop-border pop-shadow pop-press w-full h-14 px-4 rounded-2xl flex items-center justify-center gap-3 text-lg font-extrabold uppercase tracking-wide ${
+                        cardStep === "cover"
+                            ? "bg-pop-purple text-white"
+                            : "bg-pop-mint text-ink"
                     }`}
-                    onClick={handleNext}
+                    onClick={cardStep === "cover" ? handleReveal : handleNext}
                 >
-                    {!isFlipped && (
+                    {cardStep === "cover" && (
                         <>
-                            <FiEye />
+                            <FiEye className="flex-shrink-0" />
                             <span>Show my word</span>
                         </>
                     )}
-                    {isFlipped && (
+                    {cardStep === "word" && (
                         <>
-                            <FiCheck strokeWidth={3} />
-                            <span>
-                                {isLastPlayer ? "Got it, let's vote" : "Got it, next"}
+                            <FiCheck className="flex-shrink-0" strokeWidth={3} />
+                            <span className="truncate">
+                                {nextPlayer
+                                    ? `Hide & pass to ${nextPlayer.name}`
+                                    : "Hide & start the vote"}
                             </span>
+                        </>
+                    )}
+                    {cardStep === "seen" && (
+                        <>
+                            <span className="truncate">
+                                {nextPlayer
+                                    ? `Next: ${nextPlayer.name}`
+                                    : "Start the vote"}
+                            </span>
+                            <FiArrowRight className="flex-shrink-0" strokeWidth={3} />
                         </>
                     )}
                 </button>
