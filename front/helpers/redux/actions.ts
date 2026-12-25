@@ -58,6 +58,11 @@ interface AddScore {
     score: { playerName: string; amount: number }[]
 }
 
+interface RecordStarter {
+    type: "RECORD_STARTER"
+    playerName: string
+}
+
 interface HydrateAction {
     type: "HYDRATE"
     state: any
@@ -93,6 +98,7 @@ export type Actions =
     | SetMrWhite
     | SetContinueAfterMrWhiteGuess
     | AddScore
+    | RecordStarter
     | HydrateAction
     | SetPlayerLanguage
     | SetPlayerPhoto

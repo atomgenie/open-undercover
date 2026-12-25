@@ -11,7 +11,7 @@ Live example: [https://undercover.tamtanguy.com/](https://undercover.tamtanguy.c
    - **Civilians** all receive the same word.
    - **Undercovers** receive a similar but different word.
    - **Mr. White** receives no word at all.
-3. Players take turns **describing their word** without saying it directly.
+3. Players take turns **describing their word** without saying it directly. The app picks who starts: the longer you haven't started, the better your chances. Mr. White never starts.
 4. After discussion, players **vote** to eliminate who they think is undercover.
 5. The game ends when:
    - **Civilians win** — all undercovers (and Mr. White) are eliminated.

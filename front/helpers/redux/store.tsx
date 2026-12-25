@@ -10,7 +10,7 @@ import {
 } from "react"
 
 import { Player } from "types/player"
-import { getMaxUndercovers } from "helpers/undercover"
+import { getMaxUndercovers, recordStarter } from "helpers/undercover"
 import { Actions } from "./actions"
 
 export enum GAME_STEPS {
@@ -155,6 +155,11 @@ const reducer: Reducer<State, Actions> = (state, action) => {
                         ? { ...player, photo: action.photo }
                         : player,
                 ),
+            }
+        case "RECORD_STARTER":
+            return {
+                ...state,
+                players: recordStarter(state.players, action.playerName),
             }
         case "ADD_SCORE":
             return {
