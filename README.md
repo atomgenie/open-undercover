@@ -17,7 +17,7 @@ Live example: [https://undercover.tamtanguy.com/](https://undercover.tamtanguy.c
    - **Civilians win** — all undercovers (and Mr. White) are eliminated.
    - **Undercovers win** — they outnumber the remaining civilians.
    - **Mr. White wins** — if eliminated, Mr. White gets one chance to guess the civilian word. A correct guess wins the game for Mr. White.
-     With the optional **Keep playing after Mr. White's guess** setting, a correct guess earns Mr. White bonus points instead, and the round goes on. The guess stays secret until the results.
+     With the optional **Keep playing after Mr. White's guess** setting, a correct guess earns Mr. White bonus points instead, and the round goes on. Everyone is told whether the guess was right, but the word stays secret until the results.
 
 ## Tech Stack
 
