@@ -44,10 +44,11 @@ There is no ESLint setup.
 | Path                         | Purpose                                                       |
 | ---------------------------- | ------------------------------------------------------------- |
 | `front/pages/`               | `_document.tsx` (`<html lang>`, icons), `_app.tsx` (providers, SW registration), `index.tsx` (router) |
-| `front/components/<feature>` | UI by feature: `starter`, `game-init`, `round`, `game-settings`, `player-photo`, `header`, `dark-mode`, `seo`; shared primitives in `ui/` |
+| `front/components/<feature>` | UI by feature: `starter`, `game-init`, `round`, `game-settings`, `player-photo`, `session`, `header`, `dark-mode`, `seo`; shared primitives in `ui/` |
 | `front/helpers/redux/`       | Global store: React Context + `useReducer`. **Not Redux**, despite the name |
 | `front/helpers/redux/round/` | Per-round store (roles, words, votes, Mr. White guess)        |
-| `front/helpers/undercover/`  | Pure game rules: win conditions, max undercovers, setup validation, weighted starter pick |
+| `front/helpers/session/`     | Multi-phone P2P sync: `SessionProvider`, Y.js `Y.Doc` bridge (`sync.ts`), Trystero & Offline QR WebRTC transports, message chunking & SDP codec |
+| `front/helpers/undercover/`  | Pure game rules: win conditions, max undercovers, setup validation, weighted starter pick, round setup, vote tally, Mr. White guess check |
 | `front/helpers/player/`      | Pure player helpers: initials, name validation, avatar colors |
 | `front/helpers/photo/`       | Player photos: crops a camera frame or image file to a small JPEG data URL |
 | `front/helpers/words/`       | Word pair database `words-i18n.json` (432 pairs, FR/EN/ES) + guide |
@@ -65,10 +66,24 @@ There is no ESLint setup.
 3. `STARTED`: rounds, cycling through `ROUND_STEP` (`helpers/redux/round/actions.ts`):
    `INITIALISATION → DISTRIBUTION → VOTE → CONCLUSION → INITIALISATION…`
 
-`components/round/Round.tsx` picks a random pair and randomly decides which of its two
-words is the civilian one. The round store keeps `wordPairIndex` / `validWordIndex`, so
-`Distribution.tsx` can show each player the word in their own language
-(`Player.language`, default `fr`).
+`components/round/Round.tsx` runs `createRoundSetup` (from `helpers/undercover/`) on the
+controller (`local` or `host`) to pick a random pair, assign roles, and choose the first
+speaker in a single `INIT_ROUND` action. The round store keeps `wordPairIndex` /
+`validWordIndex`, so `Distribution.tsx` (via shared `WordCard.tsx`) can show each player
+the word in their own language (`Player.language`, default `fr`).
+
+### Multi-phone mode
+
+`SessionProvider` (`helpers/session/`) wraps `StoreProvider` and supports three modes:
+`local` (single phone), `host` (main phone, always a player), and `client` (child phone).
+`host` runs the exact same reducers as `local` and syncs public `State` / redacted
+`RoundState` over a shared Y.js `Y.Doc` (with photos in a separate `Y.Map` and `darkMode`
+kept device-local), while sending each player's secret word privately over the peer
+channel. `client` phones read from the synced `Y.Doc` through the same `useStoreState` /
+`useRoundState` hooks and forward player intents (join, photo, language, word seen, vote,
+Mr. White guess) to the host. By default the transport uses Trystero (online) with
+automatic fallback to Offline QR WebRTC; users can pick the protocol explicitly under
+Advanced settings.
 
 ## Conventions and gotchas
 
@@ -128,8 +143,8 @@ Markdown files are excluded (see `front/.prettierignore`).
 - `bun test` with `bun:test` (`describe` / `test` / `expect`). Test files sit next to
   the code as `*.test.ts`.
 - Only pure modules are covered (`helpers/undercover`, `helpers/player`,
-  `helpers/photo`, `helpers/seo`, `helpers/words`). There is no React or DOM test
-  setup. Verify UI changes in the browser.
+  `helpers/photo`, `helpers/seo`, `helpers/words`, `helpers/session`). There is no React
+  or DOM test setup. Verify UI changes in the browser.
 
 ## Git
 

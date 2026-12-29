@@ -72,6 +72,11 @@ interface RestartRound {
     type: "RESTART_ROUND"
 }
 
+interface StartHostRoom {
+    type: "START_HOST_ROOM"
+    hostPlayer: Player
+}
+
 interface SetPlayerLanguage {
     type: "SET_PLAYER_LANGUAGE"
     playerName: string
@@ -89,6 +94,7 @@ export type Actions =
     | CleanAction
     | InitAction
     | StartAction
+    | StartHostRoom
     | SetPlayersAction
     | TriggerDarkMode
     | AddPlayer

@@ -1,44 +1,39 @@
 import { useStoreState } from "helpers/redux"
 import { ROUND_STEP, useRoundDispatcher, useRoundState } from "helpers/redux/round"
-import { WORDS } from "helpers/words"
+import { useSession } from "helpers/session"
+import { createRoundSetup } from "helpers/undercover"
 import { useEffect } from "react"
 import { Vote } from "./components/Vote"
-
 import { Distribution } from "./components/Distribution"
 import { Conclusion } from "./components/Conclusion"
 
 export const Round: React.FC = () => {
-    const { continueAfterMrWhiteGuess } = useStoreState()
+    const { players, undercovers, mrWhite, continueAfterMrWhiteGuess } = useStoreState()
     const roundState = useRoundState()
     const roundDispatch = useRoundDispatcher()
+    const session = useSession()
 
     useEffect(() => {
+        if (!session.isController) {
+            return
+        }
         if (roundState.roundStep !== ROUND_STEP.INITIALISATION) {
             return
         }
 
-        roundDispatch({
-            type: "RESET",
-        })
-
-        const randPosition = Math.trunc(Math.random() * WORDS.length)
-        const randUndercover = Math.trunc(Math.random() * 2) as 0 | 1
-
-        const valid = WORDS[randPosition].fr[randUndercover]
-        const undercoverWord = WORDS[randPosition].fr[1 - randUndercover]
+        const setup = createRoundSetup(
+            players,
+            undercovers,
+            mrWhite,
+            continueAfterMrWhiteGuess,
+        )
 
         roundDispatch({
-            type: "SET_WORDS",
-            undercoverWord: undercoverWord,
-            validWord: valid,
-            wordPairIndex: randPosition,
-            validWordIndex: randUndercover,
+            type: "INIT_ROUND",
+            ...setup,
         })
-
-        roundDispatch({ type: "SET_RULES", continueAfterMrWhiteGuess })
-
-        roundDispatch({ type: "NEXT_STEP" })
-    }, [roundState.roundStep])
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [roundState.roundStep, session.isController])
 
     switch (roundState.roundStep) {
         case ROUND_STEP.INITIALISATION:

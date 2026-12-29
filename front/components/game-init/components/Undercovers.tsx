@@ -5,15 +5,20 @@ import { FiMinus, FiPlus } from "react-icons/fi"
 const stepButtonClass =
     "pop-border pop-shadow-sm pop-press h-10 w-10 rounded-xl bg-surface text-fg flex items-center justify-center text-lg"
 
-export const Undercovers: React.FC = () => {
+interface props {
+    readOnly?: boolean
+}
+
+export const Undercovers: React.FC<props> = ({ readOnly = false }) => {
     const { undercovers, players, mrWhite } = useStoreState()
     const dispatch = useStoreDispatch()
 
     const maxUndercovers = getMaxUndercovers(players.length, mrWhite)
-    const canMinus = undercovers > 1
-    const canPlus = undercovers < maxUndercovers
+    const canMinus = !readOnly && undercovers > 1
+    const canPlus = !readOnly && undercovers < maxUndercovers
 
     const setAmount = (amount: number) => {
+        if (readOnly) return
         dispatch({
             type: "SET_UNDERCOVERS",
             amount,
@@ -31,24 +36,26 @@ export const Undercovers: React.FC = () => {
             >
                 {undercovers}
             </span>
-            <div className="flex gap-2 mt-auto">
-                <button
-                    className={stepButtonClass}
-                    disabled={!canMinus}
-                    onClick={() => canMinus && setAmount(undercovers - 1)}
-                    aria-label="Remove one undercover"
-                >
-                    <FiMinus />
-                </button>
-                <button
-                    className={stepButtonClass}
-                    disabled={!canPlus}
-                    onClick={() => canPlus && setAmount(undercovers + 1)}
-                    aria-label="Add one undercover"
-                >
-                    <FiPlus />
-                </button>
-            </div>
+            {!readOnly && (
+                <div className="flex gap-2 mt-auto">
+                    <button
+                        className={stepButtonClass}
+                        disabled={!canMinus}
+                        onClick={() => canMinus && setAmount(undercovers - 1)}
+                        aria-label="Remove one undercover"
+                    >
+                        <FiMinus />
+                    </button>
+                    <button
+                        className={stepButtonClass}
+                        disabled={!canPlus}
+                        onClick={() => canPlus && setAmount(undercovers + 1)}
+                        aria-label="Add one undercover"
+                    >
+                        <FiPlus />
+                    </button>
+                </div>
+            )}
         </div>
     )
 }

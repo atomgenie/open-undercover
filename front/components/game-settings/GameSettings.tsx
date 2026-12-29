@@ -1,4 +1,5 @@
 import { useStoreDispatch, useStoreState } from "helpers/redux"
+import { useSession } from "helpers/session"
 import { isPlayerNameValid } from "helpers/player"
 import { canStartGame, getSetupError } from "helpers/undercover"
 import { useEffect, useMemo, useState } from "react"
@@ -24,6 +25,7 @@ interface props {
 export const GameSettings: React.FC<props> = ({ open, onClose }) => {
     const { players, undercovers, mrWhite } = useStoreState()
     const dispatch = useStoreDispatch()
+    const session = useSession()
 
     const [name, setName] = useState("")
 
@@ -214,6 +216,10 @@ export const GameSettings: React.FC<props> = ({ open, onClose }) => {
                                     </div>
                                     <button
                                         className={iconButtonClass}
+                                        disabled={
+                                            session.mode === "host" &&
+                                            player.name === session.hostPlayerName
+                                        }
                                         onClick={() =>
                                             dispatch({
                                                 type: "DELETE_PLAYER",

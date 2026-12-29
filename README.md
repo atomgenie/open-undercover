@@ -25,6 +25,7 @@ Live example: [https://undercover.tamtanguy.com/](https://undercover.tamtanguy.c
 - [React 19](https://react.dev/) — UI library
 - [TypeScript](https://www.typescriptlang.org/) — type safety
 - [Tailwind CSS 4](https://tailwindcss.com/) — styling
+- [Yjs](https://yjs.dev/) + [Trystero](https://oxism.com/trystero/) + WebRTC — serverless P2P multi-phone sync (online or offline via QR codes)
 - [Bun](https://bun.sh/) — JavaScript runtime and package manager
 - PWA support — installable and works offline
 
@@ -78,10 +79,12 @@ open-undercover/
 │   │   ├── header/             # App header
 │   │   ├── player-photo/       # Camera dialog for player photos
 │   │   ├── round/              # Round logic (distribution, voting, conclusion)
+│   │   ├── session/            # Multi-phone room, join & QR pairing dialogs
 │   │   ├── starter/            # Start screen
 │   │   └── ui/                 # Shared UI primitives
 │   ├── helpers/                # Utilities & state management
 │   │   ├── redux/              # Global store (React Context + useReducer)
+│   │   ├── session/            # Y.js sync bridge, Trystero & Offline QR WebRTC transports
 │   │   ├── player/             # Player helpers
 │   │   ├── photo/              # Photo cropping & resizing
 │   │   ├── undercover/         # Game logic (win conditions, etc.)
@@ -98,7 +101,8 @@ open-undercover/
 
 ## Features
 
-- **Player photos** — tap a player's avatar to take a profile picture or choose one, during setup, while passing the phone around or from the settings; photos never leave the device
+- **Single-phone or multi-phone play** — pass one phone around, or host a room where every player gets their secret word and votes on their own phone (serverless P2P via Yjs + Trystero, with automatic fallback to 2-way Offline QR WebRTC)
+- **Player photos** — tap a player's avatar to take a profile picture or choose one, during setup, while passing the phone around or from the settings
 - **Dark mode** — toggle between light and dark themes
 - **PWA** — installable as a standalone app on mobile and desktop
 - **Persistent state** — game progress saved to localStorage (expires after 24h)

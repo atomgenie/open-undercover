@@ -3,14 +3,17 @@ import {
     Dispatch,
     PropsWithChildren,
     Reducer,
+    useCallback,
     useContext,
     useEffect,
+    useMemo,
     useReducer,
     useRef,
 } from "react"
 
 import { Player } from "types/player"
 import { getMaxUndercovers, recordStarter } from "helpers/undercover"
+import { useSession } from "helpers/session"
 import { Actions } from "./actions"
 
 export enum GAME_STEPS {
@@ -31,7 +34,7 @@ export interface State {
     roundId: number
 }
 
-const initialState: State = {
+export const initialState: State = {
     players: [],
     gameRound: 0,
     gameStep: GAME_STEPS.EMPTY,
@@ -47,7 +50,7 @@ const StoreContext = createContext<{
     dispatch: Dispatch<Actions>
 }>({ state: initialState, dispatch: () => {} })
 
-const reducer: Reducer<State, Actions> = (state, action) => {
+export const gameReducer: Reducer<State, Actions> = (state, action) => {
     switch (action.type) {
         case "HYDRATE":
             return { ...initialState, ...action.state }
@@ -60,6 +63,13 @@ const reducer: Reducer<State, Actions> = (state, action) => {
             return {
                 ...state,
                 gameStep: GAME_STEPS.INIT,
+            }
+        case "START_HOST_ROOM":
+            return {
+                ...initialState,
+                darkMode: state.darkMode,
+                gameStep: GAME_STEPS.INIT,
+                players: [action.hostPlayer],
             }
         case "START":
             return {
@@ -183,8 +193,15 @@ const reducer: Reducer<State, Actions> = (state, action) => {
 }
 
 export const StoreProvider: React.FC<PropsWithChildren> = ({ children }) => {
-    const [state, dispatch] = useReducer(reducer, initialState)
+    const [localState, localDispatch] = useReducer(gameReducer, initialState)
+    const session = useSession()
     const isFirstRender = useRef(true)
+    const darkModeRef = useRef(localState.darkMode)
+    darkModeRef.current = localState.darkMode
+
+    useEffect(() => {
+        return session.registerGameBridge(localDispatch, () => darkModeRef.current)
+    }, [session.registerGameBridge])
 
     useEffect(() => {
         const saved = localStorage.getItem("OPEN_UNDERCOVER_STATE")
@@ -193,7 +210,7 @@ export const StoreProvider: React.FC<PropsWithChildren> = ({ children }) => {
                 const parsed = JSON.parse(saved)
                 const now = new Date().getTime()
                 if (now - parsed.timestamp < 24 * 60 * 60 * 1000) {
-                    dispatch({ type: "HYDRATE", state: parsed.state })
+                    localDispatch({ type: "HYDRATE", state: parsed.state })
                 } else {
                     localStorage.removeItem("OPEN_UNDERCOVER_STATE")
                 }
@@ -208,8 +225,12 @@ export const StoreProvider: React.FC<PropsWithChildren> = ({ children }) => {
             isFirstRender.current = false
             return
         }
+        // Do not overwrite local saved state with a remote host's state
+        if (session.mode === "client") {
+            return
+        }
         const saveData = {
-            state,
+            state: localState,
             timestamp: new Date().getTime(),
         }
         try {
@@ -218,10 +239,59 @@ export const StoreProvider: React.FC<PropsWithChildren> = ({ children }) => {
             // Storage full (photos add up): the game goes on, only unsaved
             console.error("Failed to save state", e)
         }
-    }, [state])
+    }, [localState, session.mode])
+
+    useEffect(() => {
+        if (session.mode === "host") {
+            session.publishGameState(localState)
+        }
+    }, [localState, session.mode, session.publishGameState])
+
+    const dispatch: Dispatch<Actions> = useCallback(
+        action => {
+            if (session.mode !== "client") {
+                localDispatch(action)
+                return
+            }
+
+            if (action.type === "DARK_MODE") {
+                localDispatch(action)
+                return
+            }
+
+            if (
+                action.type === "SET_PLAYER_PHOTO" &&
+                action.playerName === session.myPlayerName
+            ) {
+                session.sendIntent({ type: "SET_PLAYER_PHOTO", photo: action.photo })
+                return
+            }
+
+            if (
+                action.type === "SET_PLAYER_LANGUAGE" &&
+                action.playerName === session.myPlayerName
+            ) {
+                session.sendIntent({
+                    type: "SET_PLAYER_LANGUAGE",
+                    language: action.language,
+                })
+            }
+        },
+        [session.mode, session.myPlayerName, session.sendIntent],
+    )
+
+    const effectiveState: State = useMemo(() => {
+        if (session.mode === "client" && session.syncedGameState) {
+            return {
+                ...session.syncedGameState,
+                darkMode: localState.darkMode,
+            }
+        }
+        return localState
+    }, [localState, session.mode, session.syncedGameState])
 
     return (
-        <StoreContext.Provider value={{ state: state, dispatch: dispatch }}>
+        <StoreContext.Provider value={{ state: effectiveState, dispatch }}>
             {children}
         </StoreContext.Provider>
     )
