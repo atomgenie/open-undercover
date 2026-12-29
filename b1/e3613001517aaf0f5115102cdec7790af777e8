@@ -1,0 +1,22 @@
+front/components/session/QrCode.tsx
+  h_74473cf3ced487 11,18
+front/components/session/RoomDialog.tsx
+  h_74473cf3ced487 1,34,38,41-42,48-49,53-56,60,64-67,73,79,86,136-138,149,151,254-260
+front/helpers/session/SessionProvider.tsx
+  h_74473cf3ced487 618-619,966-967
+front/helpers/session/codec.ts
+  h_74473cf3ced487 192-204,213-216,227-228
+front/helpers/session/qrWebRtcTransport.ts
+  h_74473cf3ced487 9-10
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b1e3613001517aaf0f5115102cdec7790af777e8",
+  "prompts": {},
+  "humans": {
+    "h_74473cf3ced487": {
+      "author": "Thanh Tam-Tanguy TRAN <tam-tanguy.tran@frontapp.com>"
+    }
+  }
+}
