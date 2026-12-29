@@ -156,3 +156,30 @@ export const getVoteTally = (
         topVotes,
     }
 }
+
+/**
+ * Splits the players who have not acted yet: the game waits for connected phones, but
+ * an offline one must not block everybody.
+ */
+export const splitMissing = (
+    missing: string[],
+    connected: string[],
+): { waitingFor: string[]; offline: string[] } => ({
+    waitingFor: missing.filter(name => connected.includes(name)),
+    offline: missing.filter(name => !connected.includes(name)),
+})
+
+/**
+ * Who the host may eject: nobody until every connected player has voted, then the most
+ * voted player, or one of them on a tie. Anyone alive if nobody was able to vote.
+ */
+export const getEjectable = (
+    tally: VoteTally,
+    players: PlayerRound[],
+    connected: string[],
+): string[] => {
+    if (splitMissing(tally.missingVoters, connected).waitingFor.length > 0) return []
+    return tally.leaders.length > 0
+        ? tally.leaders
+        : players.filter(p => p.alive).map(p => p.name)
+}

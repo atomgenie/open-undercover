@@ -20,7 +20,6 @@ interface props {
     seenSubtitle: string
     coverAriaLabel: string
     seenAriaLabel: string
-    allowPhotoEdit?: boolean
 }
 
 /** Shared flip-card used in both single-phone pass-and-play and multi-phone modes */
@@ -39,7 +38,6 @@ export const WordCard: React.FC<props> = ({
     seenSubtitle,
     coverAriaLabel,
     seenAriaLabel,
-    allowPhotoEdit = true,
 }) => {
     const isFlipped = cardStep === "word"
     const isSeen = cardStep === "seen"
@@ -82,7 +80,7 @@ export const WordCard: React.FC<props> = ({
                             <span className="text-xs font-extrabold uppercase tracking-widest text-muted">
                                 {coverEyebrow}
                             </span>
-                            {allowPhotoEdit && playerGlobal ? (
+                            {playerGlobal ? (
                                 <PlayerPhotoButton
                                     player={playerGlobal}
                                     size="xl"

@@ -31,7 +31,7 @@ export const GameInit: React.FC = () => {
         name.trim() !== "" && state.players.some(player => player.name === name.trim())
 
     const handleAddPlayer = () => {
-        if (!isNameValid || !session.isController) {
+        if (!isNameValid || session.isOnline) {
             return
         }
 
@@ -50,6 +50,7 @@ export const GameInit: React.FC = () => {
         state.players.length,
         state.undercovers,
         state.mrWhite,
+        session.isOnline,
     )
 
     const handleStart = () => {
@@ -78,7 +79,8 @@ export const GameInit: React.FC = () => {
 
                     <RoomBanner onOpenRoom={() => setRoomOpen(true)} />
 
-                    {session.isController && (
+                    {/* In a room, players join from their own phone */}
+                    {!session.isOnline && (
                         <>
                             <form
                                 className="pop-card bg-surface flex items-center gap-2 p-1.5 pl-4 focus-within:-translate-y-0.5 transition-transform"
@@ -97,11 +99,7 @@ export const GameInit: React.FC = () => {
                                     className="flex-grow min-w-0 bg-transparent text-base font-semibold outline-none placeholder:text-muted"
                                     value={name}
                                     onChange={e => setName(e.target.value)}
-                                    placeholder={
-                                        session.isOnline
-                                            ? "Add a local player…"
-                                            : "Add a player…"
-                                    }
+                                    placeholder="Add a player…"
                                     aria-label="Player name"
                                 />
                                 <button

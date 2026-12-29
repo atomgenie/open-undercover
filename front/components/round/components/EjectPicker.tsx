@@ -4,14 +4,14 @@ import { Avatar } from "components/ui/Avatar"
 import { SheetDialog } from "components/ui/SheetDialog"
 
 interface props {
-    /** Living players */
+    /** Players the host can choose from */
     players: PlayerRound[]
     tally: VoteTally
     onPick: (playerName: string) => void
     onClose: () => void
 }
 
-/** Lets the host settle a tie, or overrule the votes */
+/** Lets the host settle a tie */
 export const EjectPicker: React.FC<props> = ({ players, tally, onPick, onClose }) => {
     const getVotes = (player: PlayerRound) => tally.byTarget[player.name]?.length ?? 0
     const sorted = [...players].sort((a, b) => getVotes(b) - getVotes(a))
@@ -33,7 +33,7 @@ export const EjectPicker: React.FC<props> = ({ players, tally, onPick, onClose }
                             type="button"
                             onClick={() => onPick(player.name)}
                             className={`pop-border pop-press rounded-2xl p-2.5 flex items-center gap-3 text-left ${
-                                tally.leaders.includes(player.name)
+                                count > 0
                                     ? "bg-pop-yellow text-ink"
                                     : "bg-surface text-fg"
                             }`}

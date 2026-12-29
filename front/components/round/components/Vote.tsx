@@ -6,11 +6,13 @@ import { useEffect, useMemo, useState } from "react"
 import { getRoleColor, getRoleLabel, VotePlayer } from "./VotePlayer"
 import { MrWhiteGuess } from "./MrWhiteGuess"
 import { RevealDialog } from "./RevealDialog"
+import { PlayerStatusList } from "./PlayerStatusList"
 import { EjectPicker } from "./EjectPicker"
 import { usePlayerSecret } from "../usePlayerSecret"
-import { getVoteTally, pickStarter } from "helpers/undercover"
+import { formatNames } from "helpers/player"
+import { getEjectable, getVoteTally, pickStarter, splitMissing } from "helpers/undercover"
 import confetti from "canvas-confetti"
-import { FiArrowRight, FiCheck, FiClock, FiEye, FiUsers, FiX } from "react-icons/fi"
+import { FiArrowRight, FiEye, FiUsers, FiX } from "react-icons/fi"
 import { BottomBar } from "components/ui/BottomBar"
 
 export const Vote: React.FC = () => {
@@ -24,7 +26,7 @@ export const Vote: React.FC = () => {
     const [selected, setSelected] = useState<string | null>(null)
     // Per-device dismissal of synced ejection / Mr. White guess announcements
     const [dismissedRevealId, setDismissedRevealId] = useState(0)
-    // Host override picker for ties or manual ejection in multi-phone mode
+    // Host picker to settle a tie in multi-phone mode
     const [ejectPickerOpen, setEjectPickerOpen] = useState(false)
     // Quick word reminder modal for multi-phone players
     const [peekWordOpen, setPeekWordOpen] = useState(false)
@@ -146,9 +148,21 @@ export const Vote: React.FC = () => {
           ? { title: "Civilians win!", emoji: "🎉", color: "bg-pop-mint" }
           : { title: "Undercovers win!", emoji: "😈", color: "bg-pop-pink" }
 
-    const uniqueLeader = tally.leaders.length === 1 ? tally.leaders[0] : null
-    const everyoneVoted = tally.aliveCount > 0 && tally.missingVoters.length === 0
+    const { waitingFor } = splitMissing(tally.missingVoters, session.connectedPlayers)
+    const ejectable = getEjectable(tally, roundState.players, session.connectedPlayers)
     const alivePlayers = roundState.players.filter(p => p.alive)
+
+    const voteStatus = !myRoundPlayer
+        ? "You will join in the next round"
+        : !myRoundPlayer.alive
+          ? "You were eliminated"
+          : myVote
+            ? `You voted for ${myVote}`
+            : "Tap a player above to cast your vote"
+    const waitingStatus =
+        waitingFor.length > 0
+            ? `waiting for ${formatNames(waitingFor)} to vote`
+            : `waiting for ${session.hostPlayerName ?? "host"} to eject`
 
     return (
         <div className="flex-grow flex flex-col overflow-hidden">
@@ -223,9 +237,9 @@ export const Vote: React.FC = () => {
                 </div>
             )}
 
-            {ejectPickerOpen && session.isController && !isOver && !isGuessing && (
+            {ejectPickerOpen && ejectable.length > 1 && !isOver && !isGuessing && (
                 <EjectPicker
-                    players={alivePlayers}
+                    players={alivePlayers.filter(p => ejectable.includes(p.name))}
                     tally={tally}
                     onPick={ejectPlayer}
                     onClose={() => setEjectPickerOpen(false)}
@@ -287,7 +301,7 @@ export const Vote: React.FC = () => {
                                 </span>
                                 <span
                                     className={`text-xs font-extrabold px-2.5 py-0.5 rounded-full border-2 border-ink tabular-nums ${
-                                        everyoneVoted
+                                        waitingFor.length === 0
                                             ? "bg-pop-mint text-ink"
                                             : "bg-surface-muted text-fg"
                                     }`}
@@ -295,30 +309,10 @@ export const Vote: React.FC = () => {
                                     {tally.votedPlayers.length} / {tally.aliveCount}
                                 </span>
                             </div>
-                            <ul className="flex flex-wrap gap-1.5">
-                                {alivePlayers.map(player => {
-                                    const hasVoted = tally.votedPlayers.includes(
-                                        player.name,
-                                    )
-                                    return (
-                                        <li
-                                            key={player.name}
-                                            className={`border-2 border-ink rounded-full px-2.5 py-0.5 text-xs font-extrabold flex items-center gap-1 ${
-                                                hasVoted
-                                                    ? "bg-pop-mint text-ink"
-                                                    : "bg-surface text-muted border-dashed"
-                                            }`}
-                                        >
-                                            {hasVoted ? (
-                                                <FiCheck strokeWidth={3} />
-                                            ) : (
-                                                <FiClock />
-                                            )}
-                                            <span>{player.name}</span>
-                                        </li>
-                                    )
-                                })}
-                            </ul>
+                            <PlayerStatusList
+                                playerNames={alivePlayers.map(p => p.name)}
+                                done={tally.votedPlayers}
+                            />
                         </div>
                     )}
 
@@ -377,55 +371,32 @@ export const Vote: React.FC = () => {
                             <span>Tap a player to vote</span>
                         )}
                     </button>
-                ) : session.mode === "host" ? (
-                    <div className="flex gap-2">
-                        {uniqueLeader ? (
-                            <>
-                                <button
-                                    type="button"
-                                    className="pop-border pop-shadow pop-press flex-grow h-14 px-4 rounded-2xl bg-pop-red text-ink flex items-center justify-center gap-2 text-base font-extrabold uppercase tracking-wide min-w-0"
-                                    onClick={() => ejectPlayer(uniqueLeader)}
-                                >
-                                    <FiX strokeWidth={3} className="flex-shrink-0" />
-                                    <span className="truncate">
-                                        Eject {uniqueLeader} ({tally.topVotes})
-                                    </span>
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => setEjectPickerOpen(true)}
-                                    className="pop-border pop-shadow-sm pop-press h-14 px-4 rounded-2xl bg-surface text-fg font-extrabold text-sm flex-shrink-0"
-                                >
-                                    Pick
-                                </button>
-                            </>
-                        ) : (
-                            <button
-                                type="button"
-                                onClick={() => setEjectPickerOpen(true)}
-                                className={`pop-border pop-shadow pop-press w-full h-14 px-4 rounded-2xl flex items-center justify-center gap-2 text-base font-extrabold uppercase tracking-wide ${
-                                    tally.leaders.length > 1
-                                        ? "bg-pop-yellow text-ink"
-                                        : "bg-surface text-fg"
-                                }`}
-                            >
-                                <span>
-                                    {tally.leaders.length > 1
-                                        ? `Tie (${tally.topVotes} each) · Pick to eject`
-                                        : "Pick who to eject"}
-                                </span>
-                            </button>
-                        )}
-                    </div>
+                ) : session.mode === "host" && ejectable.length === 1 ? (
+                    <button
+                        type="button"
+                        className="pop-border pop-shadow pop-press w-full h-14 px-4 rounded-2xl bg-pop-red text-ink flex items-center justify-center gap-2 text-base font-extrabold uppercase tracking-wide"
+                        onClick={() => ejectPlayer(ejectable[0])}
+                    >
+                        <FiX strokeWidth={3} className="flex-shrink-0" />
+                        <span className="truncate">
+                            Eject {ejectable[0]} ({tally.topVotes})
+                        </span>
+                    </button>
+                ) : session.mode === "host" && ejectable.length > 1 ? (
+                    <button
+                        type="button"
+                        onClick={() => setEjectPickerOpen(true)}
+                        className="pop-border pop-shadow pop-press w-full h-14 px-4 rounded-2xl bg-pop-yellow text-ink flex items-center justify-center text-base font-extrabold uppercase tracking-wide"
+                    >
+                        {tally.topVotes > 0
+                            ? `Tie (${tally.topVotes} each) · Pick to eject`
+                            : "Pick who to eject"}
+                    </button>
                 ) : (
                     <div className="pop-border w-full h-14 px-4 rounded-2xl bg-surface text-fg flex items-center justify-center text-sm font-extrabold text-center">
-                        {!myRoundPlayer
-                            ? "You will join in the next round · watching the vote"
-                            : !myRoundPlayer.alive
-                              ? "You were eliminated · watching the vote"
-                              : myVote
-                                ? `You voted for ${myVote} · waiting for others`
-                                : "Tap a player above to cast your vote"}
+                        {canCastVote && !myVote
+                            ? voteStatus
+                            : `${voteStatus} · ${waitingStatus}`}
                     </div>
                 )}
             </BottomBar>

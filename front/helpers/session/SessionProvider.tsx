@@ -14,6 +14,7 @@ import { GAME_STEPS, initialState, State } from "helpers/redux/store"
 import { Actions } from "helpers/redux/actions"
 import { RoundState } from "helpers/redux/round/store"
 import { ActionsRound } from "helpers/redux/round/actions"
+import { findSameName } from "helpers/player"
 import { resolveMrWhiteGuess } from "helpers/undercover"
 import { Player } from "types/player"
 import {
@@ -228,13 +229,12 @@ export const SessionProvider: React.FC<PropsWithChildren> = ({ children }) => {
 
     /** Drops everything about the current room or join, and goes back to local mode */
     const resetSession = useCallback(
-        (patch: Partial<SessionView> = {}) => {
-            const flush = viewRef.current.mode === "host"
+        (patch: Partial<SessionView> = {}, options = { flush: false }) => {
             const pending = pendingJoinRef.current
             pendingJoinRef.current = null
             attemptRef.current++
 
-            closeTransport({ flush })
+            closeTransport(options)
             ydocRef.current?.destroy()
             ydocRef.current = null
             rosterRef.current.clear()
@@ -316,14 +316,24 @@ export const SessionProvider: React.FC<PropsWithChildren> = ({ children }) => {
             const roster = rosterRef.current
 
             if (intent.type === "HELLO" || intent.type === "JOIN") {
-                const { playerName, token } = intent
+                const { token } = intent
                 const reject = (reason: string) =>
                     sendHostMsg({ type: "JOIN_ACK", ok: false, reason }, peerId)
 
-                if (!playerName) {
+                if (!intent.playerName) {
                     reject("Please enter a name.")
                     return
                 }
+
+                // Coming back as "sam" must not create a second "Sam", even if Sam left the
+                // game and is only part of the current round
+                const roundPlayers = latestRoundRef.current?.roundState.players ?? []
+                const playerName =
+                    findSameName(intent.playerName, [
+                        ...game.players.map(p => p.name),
+                        ...roster.playerNames(),
+                        ...roundPlayers.map(p => p.name),
+                    ]) ?? intent.playerName
 
                 const existing = game.players.find(p => p.name === playerName)
                 // The player may have just joined, without being in `game` yet
@@ -368,6 +378,11 @@ export const SessionProvider: React.FC<PropsWithChildren> = ({ children }) => {
             const playerName = roster.playerOf(peerId)
             if (!playerName) return
 
+            if (intent.type === "LEAVE") {
+                roster.release(peerId)
+                gameDispatch({ type: "DELETE_PLAYER", playerName })
+                return
+            }
             if (intent.type === "SET_PLAYER_PHOTO") {
                 gameDispatch({ ...intent, playerName })
                 return
@@ -817,9 +832,11 @@ export const SessionProvider: React.FC<PropsWithChildren> = ({ children }) => {
     const leaveRoom = useCallback(() => {
         if (viewRef.current.mode === "host") {
             sendHostMsg({ type: "ROOM_CLOSED", reason: "The host ended the room." })
+        } else if (viewRef.current.mode === "client") {
+            sendToHost({ type: "LEAVE" })
         }
-        resetSession()
-    }, [resetSession, sendHostMsg])
+        resetSession({}, { flush: viewRef.current.mode !== "local" })
+    }, [resetSession, sendHostMsg, sendToHost])
 
     const sendIntent = useCallback(
         (intent: ClientIntent) => {

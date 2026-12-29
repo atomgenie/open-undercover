@@ -3,6 +3,7 @@ import { useRoundDispatcher, useRoundState } from "helpers/redux/round"
 import { useSession } from "helpers/session"
 import {
     getCivilsAlive,
+    getSetupError,
     getUndercoverAlive,
     isCivilsWin,
     isUndercoversWin,
@@ -158,6 +159,14 @@ export const Conclusion: React.FC = () => {
         })
     }, [session.isController, roundState.scoreAdded, roundScores])
 
+    // Players can leave a room at any time
+    const setupError = getSetupError(
+        state.players.length,
+        state.undercovers,
+        state.mrWhite,
+        session.isOnline,
+    )
+
     const sortedPlayers = useMemo(
         () => [...state.players].sort((a, b) => b.score - a.score),
         [state.players],
@@ -296,9 +305,15 @@ export const Conclusion: React.FC = () => {
                 </div>
             </div>
             <BottomBar>
+                {setupError && session.isController && (
+                    <p className="text-center text-sm font-semibold text-muted">
+                        {setupError}
+                    </p>
+                )}
                 {session.isController ? (
                     <button
                         className="pop-border pop-shadow pop-press w-full h-14 rounded-2xl bg-pop-purple text-white flex items-center justify-center gap-3 text-lg font-extrabold uppercase tracking-wide"
+                        disabled={setupError !== null}
                         onClick={() => roundDispatch({ type: "NEXT_STEP" })}
                     >
                         <span>Next round</span>

@@ -35,7 +35,7 @@ export const PlayerCard: React.FC<props> = ({ player }) => {
                             ? "bg-pop-mint"
                             : "bg-surface-muted border border-ink/40"
                     }`}
-                    title={isConnected ? "Connected phone" : "Local / offline"}
+                    title={isConnected ? "Connected phone" : "Phone disconnected"}
                 />
             )}
             {isHostPlayer && (

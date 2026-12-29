@@ -91,6 +91,9 @@ explicitly under Advanced settings.
 - The host never trusts a phone: `parseClientIntent` (`intent.ts`) validates messages, and
   `PlayerRoster` (`roster.ts`) maps each connection to the one player it can act for. A
   per-tab token lets a phone that reloaded take its seat back.
+- A room has one player per phone: players are only added by joining, never from the host.
+- Each step waits for every *connected* player (words seen, votes cast), see `splitMissing`
+  and `getEjectable`. An offline phone must never block the game.
 - Read secret words with `usePlayerSecret` (`components/round/`), never from the round
   state: roles and words are blanked out there on child phones.
 - Trystero's `room.ready` does not mean that a relay is reachable. Trystero also throws

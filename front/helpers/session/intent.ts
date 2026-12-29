@@ -44,6 +44,8 @@ export const parseClientIntent = (raw: unknown): ClientIntent | null => {
             const language = LANGUAGES.find(lang => lang === data.language)
             return language ? { type: "SET_PLAYER_LANGUAGE", language } : null
         }
+        case "LEAVE":
+            return { type: "LEAVE" }
         case "MARK_WORD_SEEN":
             return { type: "MARK_WORD_SEEN" }
         case "CAST_VOTE":

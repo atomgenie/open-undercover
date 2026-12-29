@@ -4,8 +4,10 @@ import { WORDS } from "helpers/words"
 import {
     checkMrWhiteGuess,
     createRoundSetup,
+    getEjectable,
     getVoteTally,
     resolveMrWhiteGuess,
+    splitMissing,
 } from "./round"
 
 const makePlayers = (names: string[]): Player[] => names.map(name => ({ name, score: 0 }))
@@ -126,5 +128,44 @@ describe("getVoteTally", () => {
         expect(tally.leaders.sort()).toEqual(["Alice", "Bob"])
         expect(tally.topVotes).toBe(2)
         expect(tally.missingVoters).toEqual([])
+    })
+})
+
+test("splitMissing only waits for connected players", () => {
+    expect(splitMissing(["Alice", "Bob"], ["Alice", "Carol"])).toEqual({
+        waitingFor: ["Alice"],
+        offline: ["Bob"],
+    })
+})
+
+describe("getEjectable", () => {
+    const players = makeRoundPlayers([
+        { name: "Alice" },
+        { name: "Bob" },
+        { name: "Carol" },
+        { name: "Dave", alive: false },
+    ])
+    const everyone = ["Alice", "Bob", "Carol", "Dave"]
+    const eject = (votes: Record<string, string>, connected = everyone) =>
+        getEjectable(getVoteTally(votes, players), players, connected)
+
+    test("nobody until every connected player has voted", () => {
+        expect(eject({ Alice: "Bob", Carol: "Bob" })).toEqual([])
+        expect(eject({ Alice: "Bob", Carol: "Bob", Bob: "Alice" })).toEqual(["Bob"])
+    })
+
+    test("offline players don't block the vote", () => {
+        expect(eject({ Alice: "Bob", Carol: "Bob" }, ["Alice", "Carol"])).toEqual(["Bob"])
+    })
+
+    test("only the tied players on a tie", () => {
+        expect(eject({ Alice: "Bob", Bob: "Alice" }, ["Alice", "Bob"]).sort()).toEqual([
+            "Alice",
+            "Bob",
+        ])
+    })
+
+    test("anyone alive when nobody can vote", () => {
+        expect(eject({}, ["Dave"])).toEqual(["Alice", "Bob", "Carol"])
     })
 })

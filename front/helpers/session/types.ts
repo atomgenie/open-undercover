@@ -20,6 +20,8 @@ export interface PlayerSecret {
 export type ClientIntent =
     | { type: "HELLO"; token: string; playerName: string }
     | { type: "JOIN"; token: string; playerName: string; photo?: string }
+    /** Left on purpose, unlike a dropped connection: the player is removed */
+    | { type: "LEAVE" }
     | { type: "SET_PLAYER_PHOTO"; photo?: string }
     | { type: "SET_PLAYER_LANGUAGE"; language: Language }
     | { type: "MARK_WORD_SEEN" }

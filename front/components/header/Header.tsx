@@ -142,7 +142,7 @@ export const Header: React.FC = () => {
                 }
                 message={
                     session.mode === "client"
-                        ? "You will disconnect from the host's game."
+                        ? "You will be removed from the game and lose your points."
                         : session.mode === "host"
                           ? "All connected phones will be disconnected and scores cleared."
                           : "All players and scores will be cleared."

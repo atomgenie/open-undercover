@@ -3,9 +3,12 @@ import { useRoundDispatcher, useRoundState } from "helpers/redux/round"
 import { useSession } from "helpers/session"
 import { Language } from "helpers/words"
 import { useMemo, useRef, useState } from "react"
-import { FiArrowRight, FiCheck, FiClock, FiEye } from "react-icons/fi"
+import { FiArrowRight, FiCheck, FiEye } from "react-icons/fi"
 import { BottomBar } from "components/ui/BottomBar"
 import { PlayerRound } from "types/player"
+import { formatNames } from "helpers/player"
+import { splitMissing } from "helpers/undercover"
+import { PlayerStatusList } from "./PlayerStatusList"
 import { usePlayerSecret } from "../usePlayerSecret"
 import { CardStep, WordCard } from "./WordCard"
 
@@ -20,9 +23,6 @@ export const Distribution: React.FC = () => {
     const session = useSession()
 
     const [playerIndex, setPlayerIndex] = useState(0)
-    const [hostViewingLocalPlayer, setHostViewingLocalPlayer] = useState<string | null>(
-        null,
-    )
     const [cardStep, setCardStep] = useState<CardStep>("cover")
     const lastChange = useRef(0)
 
@@ -30,7 +30,7 @@ export const Distribution: React.FC = () => {
 
     // Which player's card is shown right now
     const activePlayerName = isMultiPhone
-        ? (hostViewingLocalPlayer ?? session.myPlayerName ?? undefined)
+        ? (session.myPlayerName ?? undefined)
         : roundState.players[playerIndex]?.name
 
     const currentPlayer: PlayerRound | undefined = useMemo(
@@ -105,12 +105,6 @@ export const Distribution: React.FC = () => {
         }
     }
 
-    const handleSelectLocalPlayerOnHost = (playerName: string) => {
-        if (session.mode !== "host") return
-        setHostViewingLocalPlayer(playerName === session.myPlayerName ? null : playerName)
-        showStep("cover")
-    }
-
     if (isMultiPhone && !currentPlayer) {
         return (
             <div className="flex-grow flex flex-col items-center justify-center gap-2 px-6 text-center">
@@ -135,9 +129,12 @@ export const Distribution: React.FC = () => {
 
     const seenCount = roundState.wordSeenBy.length
     const totalCount = roundState.players.length
-    const allSeen = totalCount > 0 && seenCount >= totalCount
-    const myWordSeen =
-        !!session.myPlayerName && roundState.wordSeenBy.includes(session.myPlayerName)
+    const { waitingFor, offline } = splitMissing(
+        roundState.players
+            .map(p => p.name)
+            .filter(name => !roundState.wordSeenBy.includes(name)),
+        session.connectedPlayers,
+    )
 
     return (
         <div className="flex-grow flex flex-col overflow-hidden">
@@ -153,67 +150,10 @@ export const Distribution: React.FC = () => {
                                     {seenCount} / {totalCount}
                                 </span>
                             </div>
-                            <ul className="flex flex-wrap gap-1.5">
-                                {roundState.players.map(player => {
-                                    const seen = roundState.wordSeenBy.includes(
-                                        player.name,
-                                    )
-                                    const isConnected = session.connectedPlayers.includes(
-                                        player.name,
-                                    )
-                                    const isViewing = player.name === activePlayerName
-                                    const canSwitchOnHost =
-                                        session.mode === "host" &&
-                                        (!isConnected ||
-                                            player.name === session.myPlayerName)
-
-                                    const chipClass = `border-2 border-ink rounded-full px-2.5 py-1 text-xs font-extrabold flex items-center gap-1.5 transition-colors ${
-                                        seen
-                                            ? "bg-pop-mint text-ink"
-                                            : isViewing
-                                              ? "bg-pop-yellow text-ink"
-                                              : "bg-surface text-muted border-dashed"
-                                    }`
-
-                                    return (
-                                        <li key={player.name}>
-                                            {canSwitchOnHost ? (
-                                                <button
-                                                    type="button"
-                                                    onClick={() =>
-                                                        handleSelectLocalPlayerOnHost(
-                                                            player.name,
-                                                        )
-                                                    }
-                                                    className={`${chipClass} pop-press`}
-                                                    title={
-                                                        player.name ===
-                                                        session.myPlayerName
-                                                            ? "View your card"
-                                                            : `Pass phone to ${player.name}`
-                                                    }
-                                                >
-                                                    {seen ? (
-                                                        <FiCheck strokeWidth={3} />
-                                                    ) : (
-                                                        <FiClock />
-                                                    )}
-                                                    <span>{player.name}</span>
-                                                </button>
-                                            ) : (
-                                                <span className={chipClass}>
-                                                    {seen ? (
-                                                        <FiCheck strokeWidth={3} />
-                                                    ) : (
-                                                        <FiClock />
-                                                    )}
-                                                    <span>{player.name}</span>
-                                                </span>
-                                            )}
-                                        </li>
-                                    )
-                                })}
-                            </ul>
+                            <PlayerStatusList
+                                playerNames={roundState.players.map(p => p.name)}
+                                done={roundState.wordSeenBy}
+                            />
                         </div>
                     ) : (
                         <div className="flex items-center gap-3">
@@ -250,15 +190,15 @@ export const Distribution: React.FC = () => {
                         onHide={handleHide}
                         onSeenTap={isMultiPhone ? handleReveal : handleLocalNext}
                         coverEyebrow={
-                            isMultiPhone && currentPlayer.name === session.myPlayerName
-                                ? "Your secret card"
-                                : "Pass the phone to"
+                            isMultiPhone ? "Your secret card" : "Pass the phone to"
                         }
                         seenSubtitle={
                             isMultiPhone
-                                ? allSeen
-                                    ? "Everyone has their word!"
-                                    : "Your word is hidden · waiting for others"
+                                ? waitingFor.length > 0
+                                    ? "Your word is hidden · waiting for others"
+                                    : offline.length > 0
+                                      ? "Your word is hidden"
+                                      : "Everyone has their word!"
                                 : nextPlayer
                                   ? "Your word is hidden"
                                   : "Everyone has their word"
@@ -270,11 +210,6 @@ export const Distribution: React.FC = () => {
                                 : nextPlayer
                                   ? `Go to ${nextPlayer.name}'s card`
                                   : "Go to the vote"
-                        }
-                        allowPhotoEdit={
-                            !isMultiPhone ||
-                            session.isController ||
-                            currentPlayer.name === session.myPlayerName
                         }
                     />
                 </div>
@@ -317,50 +252,6 @@ export const Distribution: React.FC = () => {
                             </>
                         )}
                     </button>
-                ) : session.mode === "host" ? (
-                    <div className="flex flex-col gap-2">
-                        {cardStep === "word" && (
-                            <button
-                                type="button"
-                                onClick={handleHide}
-                                className="pop-border pop-shadow pop-press w-full h-14 px-4 rounded-2xl bg-pop-mint text-ink flex items-center justify-center gap-3 text-lg font-extrabold uppercase tracking-wide"
-                            >
-                                <FiCheck strokeWidth={3} />
-                                <span>Got it, hide my word</span>
-                            </button>
-                        )}
-                        {cardStep === "cover" &&
-                        !myWordSeen &&
-                        !hostViewingLocalPlayer ? (
-                            <button
-                                type="button"
-                                onClick={handleReveal}
-                                className="pop-border pop-shadow pop-press w-full h-14 px-4 rounded-2xl bg-pop-purple text-white flex items-center justify-center gap-3 text-lg font-extrabold uppercase tracking-wide"
-                            >
-                                <FiEye />
-                                <span>Show my word</span>
-                            </button>
-                        ) : (
-                            cardStep !== "word" && (
-                                <button
-                                    type="button"
-                                    onClick={handleHostStartVote}
-                                    className={`pop-border pop-shadow pop-press w-full h-14 px-4 rounded-2xl flex items-center justify-center gap-3 text-lg font-extrabold uppercase tracking-wide ${
-                                        allSeen
-                                            ? "bg-pop-purple text-white"
-                                            : "bg-surface text-fg"
-                                    }`}
-                                >
-                                    <span>
-                                        {allSeen
-                                            ? "Start the vote"
-                                            : `Start vote (${seenCount}/${totalCount} ready)`}
-                                    </span>
-                                    <FiArrowRight strokeWidth={3} />
-                                </button>
-                            )
-                        )}
-                    </div>
                 ) : cardStep === "cover" ? (
                     <button
                         type="button"
@@ -379,13 +270,38 @@ export const Distribution: React.FC = () => {
                         <FiCheck strokeWidth={3} />
                         <span>Got it, hide my word</span>
                     </button>
-                ) : (
-                    <div className="pop-border w-full h-14 px-4 rounded-2xl bg-surface text-muted flex items-center justify-center gap-2 text-sm font-extrabold uppercase tracking-wide">
-                        <span>
-                            Waiting for {session.hostPlayerName ?? "host"} ({seenCount}/
-                            {totalCount} ready)
-                        </span>
+                ) : waitingFor.length > 0 || session.mode !== "host" ? (
+                    <div className="pop-border w-full h-14 px-4 rounded-2xl bg-surface text-muted flex items-center justify-center text-center text-sm font-extrabold uppercase tracking-wide">
+                        {waitingFor.length > 0
+                            ? `Waiting for ${formatNames(waitingFor)} to see their word`
+                            : `Waiting for ${session.hostPlayerName ?? "host"} to start the vote`}
                     </div>
+                ) : (
+                    <>
+                        {offline.length > 0 && (
+                            <p className="text-center text-sm font-semibold text-muted">
+                                {formatNames(offline)}{" "}
+                                {offline.length > 1
+                                    ? "are offline and haven't"
+                                    : "is offline and hasn't"}{" "}
+                                seen their word.
+                            </p>
+                        )}
+                        <button
+                            type="button"
+                            onClick={handleHostStartVote}
+                            className={`pop-border pop-shadow pop-press w-full h-14 px-4 rounded-2xl flex items-center justify-center gap-3 text-lg font-extrabold uppercase tracking-wide ${
+                                offline.length > 0
+                                    ? "bg-surface text-fg"
+                                    : "bg-pop-purple text-white"
+                            }`}
+                        >
+                            <span>
+                                {offline.length > 0 ? "Start anyway" : "Start the vote"}
+                            </span>
+                            <FiArrowRight strokeWidth={3} />
+                        </button>
+                    </>
                 )}
             </BottomBar>
         </div>

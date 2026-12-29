@@ -41,6 +41,9 @@ export const getMaxUndercovers = (playerCount: number, mrWhite: boolean): number
     return Math.floor((playerCount - 1) / 2) - (mrWhite ? 1 : 0)
 }
 
+/** Smallest group that can play */
+export const MIN_PLAYERS = 3
+
 export const canStartGame = (
     playerCount: number,
     undercovers: number,
@@ -48,7 +51,7 @@ export const canStartGame = (
 ): boolean => {
     const enemies = undercovers + (mrWhite ? 1 : 0)
     const civils = playerCount - enemies
-    return playerCount >= 3 && civils > enemies
+    return playerCount >= MIN_PLAYERS && civils > enemies
 }
 
 /** Human readable reason why the current setup can't be played, or null if it can */
@@ -56,14 +59,17 @@ export const getSetupError = (
     playerCount: number,
     undercovers: number,
     mrWhite: boolean,
+    /** In a multi-phone room, players join by themselves */
+    isRoom = false,
 ): string | null => {
     if (canStartGame(playerCount, undercovers, mrWhite)) {
         return null
     }
 
-    if (playerCount < 3) {
-        const missing = 3 - playerCount
-        return `Add ${missing} more player${missing > 1 ? "s" : ""} to start.`
+    if (playerCount < MIN_PLAYERS) {
+        const missing = MIN_PLAYERS - playerCount
+        const players = `${missing} more player${missing > 1 ? "s" : ""}`
+        return isRoom ? `Waiting for ${players} to join.` : `Add ${players} to start.`
     }
 
     return "Not enough civilians: add a player, remove an undercover or turn off Mr. White."
