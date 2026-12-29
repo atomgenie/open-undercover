@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import {
     FiCamera,
     FiCheck,
@@ -49,17 +49,22 @@ export const JoinDialog: React.FC<props> = ({ open, initialRoomCode = "", onClos
     const [localError, setLocalError] = useState<string | null>(null)
     const [qrAnswerCode, setQrAnswerCode] = useState<string | null>(null)
     const [copied, setCopied] = useState(false)
+    const wasOpenRef = useRef(false)
 
     useEffect(() => {
-        if (!open) return
-        setName(prev => prev || getLastUsedPlayerName())
-        if (initialRoomCode) {
-            setRoomCode(normalizeRoomCode(initialRoomCode))
+        if (open && !wasOpenRef.current) {
+            setName(prev => prev || getLastUsedPlayerName())
+            if (initialRoomCode) {
+                setRoomCode(normalizeRoomCode(initialRoomCode))
+            }
+            setLocalError(null)
+            setScanning(false)
+            setQrAnswerCode(null)
+            session.clearError()
+        } else if (open && initialRoomCode) {
+            setRoomCode(prev => prev || normalizeRoomCode(initialRoomCode))
         }
-        setLocalError(null)
-        setScanning(false)
-        setQrAnswerCode(null)
-        session.clearError()
+        wasOpenRef.current = open
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [open, initialRoomCode])
 
@@ -82,9 +87,10 @@ export const JoinDialog: React.FC<props> = ({ open, initialRoomCode = "", onClos
     if (!open) return null
 
     const handleCancel = () => {
-        if (qrAnswerCode && !session.myPlayerName) {
+        if (submitting || (qrAnswerCode && !session.myPlayerName)) {
             session.leaveRoom({ silent: true })
         }
+        setSubmitting(false)
         setQrAnswerCode(null)
         setScanning(false)
         onClose()
@@ -202,7 +208,6 @@ export const JoinDialog: React.FC<props> = ({ open, initialRoomCode = "", onClos
                         type="button"
                         className="pop-border pop-shadow-sm pop-press h-10 w-10 flex items-center justify-center rounded-xl bg-surface text-xl"
                         onClick={handleCancel}
-                        disabled={submitting}
                         aria-label="Close"
                     >
                         <FiX />
@@ -390,9 +395,23 @@ export const JoinDialog: React.FC<props> = ({ open, initialRoomCode = "", onClos
                     {displayError && (
                         <div
                             role="alert"
-                            className="pop-border bg-pop-red text-ink rounded-xl px-3 py-2 text-sm font-bold"
+                            className="pop-border bg-pop-red text-ink rounded-xl px-3 py-2 text-sm font-bold flex flex-col gap-2"
                         >
-                            {displayError}
+                            <span>{displayError}</span>
+                            {!isOfflineQrMode && (
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setLocalError(null)
+                                        session.clearError()
+                                        setProtocolMode("qr")
+                                        setScanning(true)
+                                    }}
+                                    className="pop-border pop-press self-start bg-surface text-fg rounded-lg px-2.5 py-1 text-xs font-extrabold"
+                                >
+                                    Try Offline QR instead
+                                </button>
+                            )}
                         </div>
                     )}
                 </div>

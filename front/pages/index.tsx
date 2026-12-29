@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react"
+import { useRouter } from "next/router"
 import { GAME_STEPS, useStoreState } from "helpers/redux"
 import { normalizeRoomCode, useSession } from "helpers/session"
 import { Starter } from "components/starter/Starter"
@@ -8,20 +9,35 @@ import { JoinDialog } from "components/session/JoinDialog"
 import { StoreRoundProvider } from "helpers/redux/round/store"
 
 const Home: React.FC = () => {
+    const router = useRouter()
     const { gameStep, roundId } = useStoreState()
     const session = useSession()
     const [inviteRoomCode, setInviteRoomCode] = useState<string>("")
 
     useEffect(() => {
         if (typeof window === "undefined") return
-        const params = new URLSearchParams(window.location.search)
-        const roomParam = params.get("room")
-        if (roomParam) {
-            setInviteRoomCode(normalizeRoomCode(roomParam))
-            // Clean the URL so refreshing later doesn't force the join modal open
-            window.history.replaceState({}, "", window.location.pathname)
+        const queryRoom =
+            typeof router.query.room === "string"
+                ? router.query.room
+                : new URLSearchParams(window.location.search).get("room")
+        if (queryRoom) {
+            setInviteRoomCode(normalizeRoomCode(queryRoom))
         }
-    }, [])
+    }, [router.isReady, router.query.room])
+
+    const clearInviteRoom = () => {
+        setInviteRoomCode("")
+        if (
+            typeof window !== "undefined" &&
+            new URLSearchParams(window.location.search).has("room")
+        ) {
+            window.history.replaceState(
+                window.history.state,
+                "",
+                window.location.pathname,
+            )
+        }
+    }
 
     if (session.mode === "client" && !session.syncedGameState) {
         return (
@@ -63,7 +79,7 @@ const Home: React.FC = () => {
             <JoinDialog
                 open={!!inviteRoomCode && !session.isOnline}
                 initialRoomCode={inviteRoomCode}
-                onClose={() => setInviteRoomCode("")}
+                onClose={clearInviteRoom}
             />
         </div>
     )

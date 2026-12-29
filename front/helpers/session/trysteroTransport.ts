@@ -1,7 +1,12 @@
 import { SessionTransport, TransportChannel } from "./types"
 
 const APP_ID = "open-undercover-p2p-v1"
-const DEFAULT_CONNECT_TIMEOUT_MS = 5000
+const DEFAULT_CONNECT_TIMEOUT_MS = 8000
+const ICE_SERVERS: RTCIceServer[] = [
+    { urls: "stun:stun.l.google.com:19302" },
+    { urls: "stun:stun1.l.google.com:19302" },
+    { urls: "stun:stun.cloudflare.com:3478" },
+]
 
 export class TrysteroUnavailableError extends Error {
     constructor(message: string) {
@@ -36,7 +41,14 @@ export const createTrysteroTransport = async (
     }
 
     const { joinRoom } = await import("trystero")
-    const room = joinRoom({ appId: APP_ID }, roomCode)
+    const room = joinRoom(
+        {
+            appId: APP_ID,
+            identity: "none",
+            rtcConfig: { iceServers: ICE_SERVERS },
+        },
+        roomCode,
+    )
 
     const yjsAction = room.makeAction<Uint8Array>("yjs")
     const intentAction = room.makeAction<Uint8Array>("intent")
@@ -55,6 +67,15 @@ export const createTrysteroTransport = async (
         if (error.code === "relay-failed") {
             failedBeforeReady = error.message || "Unable to reach signaling relays"
             relayErrorListeners.forEach(cb => cb(failedBeforeReady!))
+        } else if (
+            error.code === "peer-connect-failed" ||
+            error.code === "handshake-failed"
+        ) {
+            relayErrorListeners.forEach(cb =>
+                cb(
+                    "Direct P2P connection was blocked by the network. Try using the same Wi-Fi or Offline QR mode.",
+                ),
+            )
         }
     })
 

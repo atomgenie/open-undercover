@@ -890,9 +890,10 @@ export const SessionProvider: React.FC<PropsWithChildren> = ({ children }) => {
                 return false
             }
 
-            modeRef.current = "client"
+            // Keep mode as "local" until JOIN_ACK { ok: true } arrives so JoinDialog
+            // stays mounted while connecting and displays any error clearly instead
+            // of bouncing the user back to the home page.
             roomCodeRef.current = code
-            setMode("client")
             setRoomCode(code)
             setMyPlayerName(null)
             setMySecret(null)
@@ -904,7 +905,7 @@ export const SessionProvider: React.FC<PropsWithChildren> = ({ children }) => {
                     if (pendingJoinRef.current) {
                         pendingJoinRef.current = null
                         setError(
-                            `Room ${code} did not respond. Check the code or make sure the host's screen is open.`,
+                            `Room ${code} did not respond. Make sure the host's screen is awake, or try Offline QR mode.`,
                         )
                         setConnectionStatus("disconnected")
                         teardownTransport()
@@ -916,7 +917,7 @@ export const SessionProvider: React.FC<PropsWithChildren> = ({ children }) => {
                         setActiveProtocol(null)
                         resolve(false)
                     }
-                }, 10_000)
+                }, 20_000)
 
                 pendingJoinRef.current = {
                     playerName: trimmedName,
@@ -938,6 +939,16 @@ export const SessionProvider: React.FC<PropsWithChildren> = ({ children }) => {
                 }
 
                 attachClientTransport(transport, doc)
+
+                if (transport.onRelayError) {
+                    transportUnsubsRef.current.push(
+                        transport.onRelayError(reason => {
+                            if (pendingJoinRef.current) {
+                                setError(reason)
+                            }
+                        }),
+                    )
+                }
             })
         },
         [attachClientTransport, createDocForClient, teardownDoc, teardownTransport],
