@@ -1,6 +1,7 @@
 import { SessionTransport } from "./types"
 
-const APP_ID = "open-undercover-p2p-v1"
+/** Phones only find each other when they use the same ID */
+const APP_ID = "com.tamtanguy.undercover"
 const RELAY_TIMEOUT_MS = 8000
 const RELAY_POLL_MS = 100
 const ICE_SERVERS: RTCIceServer[] = [
