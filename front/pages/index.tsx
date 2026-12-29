@@ -39,6 +39,13 @@ const Home: React.FC = () => {
         }
     }
 
+    // Joined: don't ask again after leaving the room
+    useEffect(() => {
+        if (session.mode === "client") {
+            clearInviteRoom()
+        }
+    }, [session.mode])
+
     if (session.mode === "client" && !session.syncedGameState) {
         return (
             <div className="flex-grow flex flex-col items-center justify-center gap-3 px-6 text-center">

@@ -7,9 +7,14 @@ import {
     FiCopy,
     FiLogIn,
     FiSliders,
-    FiX,
 } from "react-icons/fi"
-import { getLastUsedPlayerName, normalizeRoomCode, useSession } from "helpers/session"
+import {
+    getLastUsedPlayerName,
+    normalizeRoomCode,
+    ProtocolPreference,
+    useSession,
+} from "helpers/session"
+import { SheetDialog } from "components/ui/SheetDialog"
 import { QrCode } from "./QrCode"
 import { QrScanner } from "./QrScanner"
 
@@ -18,8 +23,6 @@ interface props {
     initialRoomCode?: string
     onClose: () => void
 }
-
-type JoinProtocolMode = "auto" | "trystero" | "qr"
 
 const extractRoomCodeFromQr = (raw: string): string | null => {
     try {
@@ -42,7 +45,7 @@ export const JoinDialog: React.FC<props> = ({ open, initialRoomCode = "", onClos
 
     const [name, setName] = useState("")
     const [roomCode, setRoomCode] = useState("")
-    const [protocolMode, setProtocolMode] = useState<JoinProtocolMode>("auto")
+    const [protocolMode, setProtocolMode] = useState<ProtocolPreference>("auto")
     const [showAdvanced, setShowAdvanced] = useState(false)
     const [scanning, setScanning] = useState(false)
     const [submitting, setSubmitting] = useState(false)
@@ -75,20 +78,16 @@ export const JoinDialog: React.FC<props> = ({ open, initialRoomCode = "", onClos
         }
     }, [open, session.mode, session.myPlayerName, onClose])
 
+    // The host refused us after scanning our QR code: that code is now useless
     useEffect(() => {
-        if (!open) return
-        const onKeyDown = (e: KeyboardEvent) => {
-            if (e.key === "Escape" && !submitting) handleCancel()
-        }
-        window.addEventListener("keydown", onKeyDown)
-        return () => window.removeEventListener("keydown", onKeyDown)
-    })
+        if (session.error) setQrAnswerCode(null)
+    }, [session.error])
 
     if (!open) return null
 
     const handleCancel = () => {
         if (submitting || (qrAnswerCode && !session.myPlayerName)) {
-            session.leaveRoom({ silent: true })
+            session.leaveRoom()
         }
         setSubmitting(false)
         setQrAnswerCode(null)
@@ -179,243 +178,204 @@ export const JoinDialog: React.FC<props> = ({ open, initialRoomCode = "", onClos
     const displayError = localError || session.error
 
     return (
-        <div
-            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-ink/50 animate-fade-in sm:p-4"
-            onClick={() => !submitting && handleCancel()}
+        <SheetDialog
+            title="Join a room"
+            icon={<FiLogIn />}
+            iconClassName="bg-pop-mint text-ink"
+            onClose={handleCancel}
         >
-            <div
-                role="dialog"
-                aria-modal="true"
-                aria-labelledby="join-dialog-title"
-                className="w-full sm:max-w-md max-h-[90dvh] flex flex-col bg-paper text-fg border-ink border-t-[2.5px] sm:border-[2.5px] rounded-t-3xl sm:rounded-3xl sm:pop-shadow animate-slide-in-up sm:animate-pop-in"
-                onClick={e => e.stopPropagation()}
-            >
-                <div className="flex justify-center pt-2 sm:hidden" aria-hidden="true">
-                    <div className="h-1.5 w-12 rounded-full bg-ink/30 dark:bg-fg/30" />
-                </div>
-
-                <div className="flex items-center gap-3 px-4 pt-3 pb-2">
-                    <div className="pop-border bg-pop-mint text-ink h-9 w-9 rounded-xl flex items-center justify-center -rotate-6">
-                        <FiLogIn />
+            {qrAnswerCode ? (
+                <div className="flex flex-col items-center gap-4 text-center">
+                    <p className="text-sm font-bold">
+                        Show this QR code to the host so they can finish pairing your
+                        phone.
+                    </p>
+                    <QrCode value={qrAnswerCode} label="Player response QR code" />
+                    <div className="text-xs font-bold text-muted animate-pulse">
+                        Waiting for host to scan…
                     </div>
-                    <h2
-                        id="join-dialog-title"
-                        className="text-2xl font-extrabold tracking-tight flex-grow"
-                    >
-                        Join a room
-                    </h2>
                     <button
                         type="button"
-                        className="pop-border pop-shadow-sm pop-press h-10 w-10 flex items-center justify-center rounded-xl bg-surface text-xl"
-                        onClick={handleCancel}
-                        aria-label="Close"
+                        onClick={handleCopyAnswer}
+                        className="pop-border pop-press h-10 px-4 rounded-xl bg-surface text-sm font-bold flex items-center gap-2"
                     >
-                        <FiX />
+                        {copied ? <FiCheck /> : <FiCopy />}
+                        <span>{copied ? "Copied!" : "Copy response code"}</span>
                     </button>
                 </div>
+            ) : (
+                <>
+                    <div className="flex flex-col gap-1.5">
+                        <label
+                            htmlFor="join-player-name"
+                            className="text-xs font-extrabold uppercase tracking-wider text-muted"
+                        >
+                            Your player name
+                        </label>
+                        <input
+                            id="join-player-name"
+                            type="text"
+                            autoComplete="off"
+                            autoCapitalize="words"
+                            maxLength={24}
+                            autoFocus
+                            value={name}
+                            onChange={e => setName(e.target.value)}
+                            placeholder="e.g. Sam"
+                            className="pop-border bg-surface text-fg rounded-2xl h-13 px-4 text-base font-bold outline-none placeholder:text-muted"
+                        />
+                    </div>
 
-                <div className="flex-grow overflow-y-auto px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] flex flex-col gap-4">
-                    {qrAnswerCode ? (
-                        <div className="flex flex-col items-center gap-4 text-center">
-                            <p className="text-sm font-bold">
-                                Show this QR code to the host so they can finish pairing
-                                your phone.
-                            </p>
-                            <QrCode
-                                value={qrAnswerCode}
-                                label="Player response QR code"
+                    {scanning ? (
+                        <div className="flex flex-col gap-2">
+                            <QrScanner
+                                hint="Point your camera at the host's QR code"
+                                pastePlaceholder="Or paste room code / OU1:… offer"
+                                onScan={handleScanResult}
                             />
-                            <div className="text-xs font-bold text-muted animate-pulse">
-                                Waiting for host to scan…
-                            </div>
                             <button
                                 type="button"
-                                onClick={handleCopyAnswer}
-                                className="pop-border pop-press h-10 px-4 rounded-xl bg-surface text-sm font-bold flex items-center gap-2"
+                                onClick={() => setScanning(false)}
+                                className="text-xs font-bold text-muted underline self-center py-1"
                             >
-                                {copied ? <FiCheck /> : <FiCopy />}
-                                <span>{copied ? "Copied!" : "Copy response code"}</span>
+                                Cancel scan
+                            </button>
+                        </div>
+                    ) : isOfflineQrMode ? (
+                        <div className="flex flex-col gap-3">
+                            <p className="text-sm font-semibold text-muted">
+                                Offline QR mode: scan the host&apos;s pairing QR code (no
+                                internet needed).
+                            </p>
+                            <button
+                                type="button"
+                                disabled={!name.trim() || submitting}
+                                onClick={() => setScanning(true)}
+                                className="pop-border pop-shadow pop-press w-full h-14 rounded-2xl bg-pop-purple text-white flex items-center justify-center gap-2 text-lg font-extrabold uppercase tracking-wide"
+                            >
+                                <FiCamera />
+                                <span>Scan host QR</span>
                             </button>
                         </div>
                     ) : (
-                        <>
+                        <form
+                            onSubmit={e => {
+                                e.preventDefault()
+                                void handleOnlineJoin()
+                            }}
+                            className="flex flex-col gap-3"
+                        >
                             <div className="flex flex-col gap-1.5">
                                 <label
-                                    htmlFor="join-player-name"
+                                    htmlFor="join-room-code"
                                     className="text-xs font-extrabold uppercase tracking-wider text-muted"
                                 >
-                                    Your player name
+                                    Room code
                                 </label>
-                                <input
-                                    id="join-player-name"
-                                    type="text"
-                                    autoComplete="off"
-                                    autoCapitalize="words"
-                                    maxLength={24}
-                                    autoFocus
-                                    value={name}
-                                    onChange={e => setName(e.target.value)}
-                                    placeholder="e.g. Sam"
-                                    className="pop-border bg-surface text-fg rounded-2xl h-13 px-4 text-base font-bold outline-none placeholder:text-muted"
-                                />
-                            </div>
-
-                            {scanning ? (
-                                <div className="flex flex-col gap-2">
-                                    <QrScanner
-                                        hint="Point your camera at the host's QR code"
-                                        pastePlaceholder="Or paste room code / OU1:… offer"
-                                        onScan={handleScanResult}
+                                <div className="flex gap-2">
+                                    <input
+                                        id="join-room-code"
+                                        type="text"
+                                        autoComplete="off"
+                                        autoCapitalize="characters"
+                                        maxLength={6}
+                                        value={roomCode}
+                                        onChange={e =>
+                                            setRoomCode(normalizeRoomCode(e.target.value))
+                                        }
+                                        placeholder="K7P9"
+                                        className="pop-border bg-surface text-fg rounded-2xl h-13 px-4 flex-grow min-w-0 text-xl font-extrabold tracking-widest uppercase outline-none placeholder:text-muted"
                                     />
                                     <button
                                         type="button"
-                                        onClick={() => setScanning(false)}
-                                        className="text-xs font-bold text-muted underline self-center py-1"
-                                    >
-                                        Cancel scan
-                                    </button>
-                                </div>
-                            ) : isOfflineQrMode ? (
-                                <div className="flex flex-col gap-3">
-                                    <p className="text-sm font-semibold text-muted">
-                                        Offline QR mode: scan the host&apos;s pairing QR
-                                        code (no internet needed).
-                                    </p>
-                                    <button
-                                        type="button"
-                                        disabled={!name.trim() || submitting}
                                         onClick={() => setScanning(true)}
-                                        className="pop-border pop-shadow pop-press w-full h-14 rounded-2xl bg-pop-purple text-white flex items-center justify-center gap-2 text-lg font-extrabold uppercase tracking-wide"
+                                        className="pop-border pop-shadow-sm pop-press h-13 px-4 rounded-2xl bg-pop-yellow text-ink font-extrabold flex items-center gap-2 flex-shrink-0"
+                                        aria-label="Scan QR code"
                                     >
-                                        <FiCamera />
-                                        <span>Scan host QR</span>
+                                        <FiCamera className="text-lg" />
+                                        <span className="text-sm">Scan</span>
                                     </button>
                                 </div>
-                            ) : (
-                                <form
-                                    onSubmit={e => {
-                                        e.preventDefault()
-                                        void handleOnlineJoin()
-                                    }}
-                                    className="flex flex-col gap-3"
-                                >
-                                    <div className="flex flex-col gap-1.5">
-                                        <label
-                                            htmlFor="join-room-code"
-                                            className="text-xs font-extrabold uppercase tracking-wider text-muted"
-                                        >
-                                            Room code
-                                        </label>
-                                        <div className="flex gap-2">
-                                            <input
-                                                id="join-room-code"
-                                                type="text"
-                                                autoComplete="off"
-                                                autoCapitalize="characters"
-                                                maxLength={6}
-                                                value={roomCode}
-                                                onChange={e =>
-                                                    setRoomCode(
-                                                        normalizeRoomCode(e.target.value),
-                                                    )
-                                                }
-                                                placeholder="K7P9"
-                                                className="pop-border bg-surface text-fg rounded-2xl h-13 px-4 flex-grow min-w-0 text-xl font-extrabold tracking-widest uppercase outline-none placeholder:text-muted"
-                                            />
-                                            <button
-                                                type="button"
-                                                onClick={() => setScanning(true)}
-                                                className="pop-border pop-shadow-sm pop-press h-13 px-4 rounded-2xl bg-pop-yellow text-ink font-extrabold flex items-center gap-2 flex-shrink-0"
-                                                aria-label="Scan QR code"
-                                            >
-                                                <FiCamera className="text-lg" />
-                                                <span className="text-sm">Scan</span>
-                                            </button>
-                                        </div>
-                                    </div>
-
-                                    <button
-                                        type="submit"
-                                        disabled={
-                                            !name.trim() ||
-                                            roomCode.length < 4 ||
-                                            submitting
-                                        }
-                                        className="pop-border pop-shadow pop-press w-full h-14 rounded-2xl bg-pop-purple text-white flex items-center justify-center gap-2 text-lg font-extrabold uppercase tracking-wide"
-                                    >
-                                        {submitting ? "Connecting…" : "Join room"}
-                                    </button>
-                                </form>
-                            )}
-
-                            <div className="flex flex-col gap-2">
-                                <button
-                                    type="button"
-                                    onClick={() => setShowAdvanced(prev => !prev)}
-                                    className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-muted hover:text-fg self-start"
-                                >
-                                    <FiSliders />
-                                    <span>Advanced · Protocol</span>
-                                    {showAdvanced ? <FiChevronUp /> : <FiChevronDown />}
-                                </button>
-                                {showAdvanced && (
-                                    <div className="grid grid-cols-3 gap-2">
-                                        {(
-                                            [
-                                                { id: "auto", label: "Auto" },
-                                                { id: "trystero", label: "Trystero" },
-                                                { id: "qr", label: "Offline QR" },
-                                            ] as {
-                                                id: JoinProtocolMode
-                                                label: string
-                                            }[]
-                                        ).map(opt => (
-                                            <button
-                                                key={opt.id}
-                                                type="button"
-                                                onClick={() => {
-                                                    setProtocolMode(opt.id)
-                                                    setScanning(false)
-                                                }}
-                                                className={`pop-border rounded-xl py-2 px-2 text-xs font-extrabold ${
-                                                    protocolMode === opt.id
-                                                        ? "bg-pop-yellow text-ink"
-                                                        : "bg-surface text-fg"
-                                                }`}
-                                            >
-                                                {opt.label}
-                                            </button>
-                                        ))}
-                                    </div>
-                                )}
                             </div>
-                        </>
+
+                            <button
+                                type="submit"
+                                disabled={
+                                    !name.trim() || roomCode.length < 4 || submitting
+                                }
+                                className="pop-border pop-shadow pop-press w-full h-14 rounded-2xl bg-pop-purple text-white flex items-center justify-center gap-2 text-lg font-extrabold uppercase tracking-wide"
+                            >
+                                {submitting ? "Connecting…" : "Join room"}
+                            </button>
+                        </form>
                     )}
 
-                    {displayError && (
-                        <div
-                            role="alert"
-                            className="pop-border bg-pop-red text-ink rounded-xl px-3 py-2 text-sm font-bold flex flex-col gap-2"
+                    <div className="flex flex-col gap-2">
+                        <button
+                            type="button"
+                            onClick={() => setShowAdvanced(prev => !prev)}
+                            className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-muted hover:text-fg self-start"
                         >
-                            <span>{displayError}</span>
-                            {!isOfflineQrMode && (
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        setLocalError(null)
-                                        session.clearError()
-                                        setProtocolMode("qr")
-                                        setScanning(true)
-                                    }}
-                                    className="pop-border pop-press self-start bg-surface text-fg rounded-lg px-2.5 py-1 text-xs font-extrabold"
-                                >
-                                    Try Offline QR instead
-                                </button>
-                            )}
-                        </div>
+                            <FiSliders />
+                            <span>Advanced · Protocol</span>
+                            {showAdvanced ? <FiChevronUp /> : <FiChevronDown />}
+                        </button>
+                        {showAdvanced && (
+                            <div className="grid grid-cols-3 gap-2">
+                                {(
+                                    [
+                                        { id: "auto", label: "Auto" },
+                                        { id: "trystero", label: "Trystero" },
+                                        { id: "qr", label: "Offline QR" },
+                                    ] as {
+                                        id: ProtocolPreference
+                                        label: string
+                                    }[]
+                                ).map(opt => (
+                                    <button
+                                        key={opt.id}
+                                        type="button"
+                                        onClick={() => {
+                                            setProtocolMode(opt.id)
+                                            setScanning(false)
+                                        }}
+                                        className={`pop-border rounded-xl py-2 px-2 text-xs font-extrabold ${
+                                            protocolMode === opt.id
+                                                ? "bg-pop-yellow text-ink"
+                                                : "bg-surface text-fg"
+                                        }`}
+                                    >
+                                        {opt.label}
+                                    </button>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                </>
+            )}
+
+            {displayError && (
+                <div
+                    role="alert"
+                    className="pop-border bg-pop-red text-ink rounded-xl px-3 py-2 text-sm font-bold flex flex-col gap-2"
+                >
+                    <span>{displayError}</span>
+                    {!isOfflineQrMode && (
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setLocalError(null)
+                                session.clearError()
+                                setProtocolMode("qr")
+                                setScanning(true)
+                            }}
+                            className="pop-border pop-press self-start bg-surface text-fg rounded-lg px-2.5 py-1 text-xs font-extrabold"
+                        >
+                            Try Offline QR instead
+                        </button>
                     )}
                 </div>
-            </div>
-        </div>
+            )}
+        </SheetDialog>
     )
 }

@@ -74,6 +74,8 @@ interface PeerEntry {
     pc: RTCPeerConnection
     dc: RTCDataChannel | null
     open: boolean
+    /** Host side: the child's answer was scanned, so the connection should succeed */
+    answered: boolean
 }
 
 let peerSeq = 1
@@ -96,6 +98,7 @@ export const createQrWebRtcTransport = (): QrWebRtcTransport => {
     }
     const joinListeners = new Set<(peerId: string) => void>()
     const leaveListeners = new Set<(peerId: string) => void>()
+    const errorListeners = new Set<(reason: string) => void>()
 
     const removePeer = (peerId: string) => {
         const entry = peers.get(peerId)
@@ -143,15 +146,24 @@ export const createQrWebRtcTransport = (): QrWebRtcTransport => {
         dc.onerror = () => removePeer(peerId)
     }
 
-    const attachPeerLifecycle = (peerId: string, pc: RTCPeerConnection) => {
-        pc.onconnectionstatechange = () => {
-            if (
-                pc.connectionState === "failed" ||
-                pc.connectionState === "closed" ||
-                pc.connectionState === "disconnected"
-            ) {
+    const attachPeerLifecycle = (peerId: string, entry: PeerEntry) => {
+        entry.pc.onconnectionstatechange = () => {
+            // "disconnected" is left alone: it is often a short Wi-Fi or screen lock
+            // blip, and giving up would mean pairing with two QR codes again
+            if (entry.pc.connectionState !== "failed") return
+
+            if (entry.open) {
                 removePeer(peerId)
+            } else if (entry.answered) {
+                removePeer(peerId)
+                errorListeners.forEach(cb =>
+                    cb(
+                        "Pairing failed. Check that both phones are on the same Wi-Fi or hotspot, then pair again.",
+                    ),
+                )
             }
+            // Otherwise a child is still waiting for the host to scan its answer. Its
+            // checks time out in the meantime but recover once the host connects
         }
     }
 
@@ -161,10 +173,10 @@ export const createQrWebRtcTransport = (): QrWebRtcTransport => {
         async createOffer(roomCode: string) {
             const pairingId = `qr-peer-${peerSeq++}`
             const pc = createPeerConnection()
-            const entry: PeerEntry = { pc, dc: null, open: false }
+            const entry: PeerEntry = { pc, dc: null, open: false, answered: false }
             peers.set(pairingId, entry)
 
-            attachPeerLifecycle(pairingId, pc)
+            attachPeerLifecycle(pairingId, entry)
             const dc = pc.createDataChannel("ou", { ordered: true })
             attachDataChannel(pairingId, entry, dc)
 
@@ -202,6 +214,7 @@ export const createQrWebRtcTransport = (): QrWebRtcTransport => {
                 type: "answer",
                 sdp: decoded.sdp,
             })
+            entry.answered = true
         },
 
         cancelPairing(pairingId: string) {
@@ -224,10 +237,10 @@ export const createQrWebRtcTransport = (): QrWebRtcTransport => {
 
             const peerId = `qr-host-${peerSeq++}`
             const pc = createPeerConnection()
-            const entry: PeerEntry = { pc, dc: null, open: false }
+            const entry: PeerEntry = { pc, dc: null, open: false, answered: false }
             peers.set(peerId, entry)
 
-            attachPeerLifecycle(peerId, pc)
+            attachPeerLifecycle(peerId, entry)
             pc.ondatachannel = event => {
                 attachDataChannel(peerId, entry, event.channel)
             }
@@ -295,6 +308,11 @@ export const createQrWebRtcTransport = (): QrWebRtcTransport => {
             return () => leaveListeners.delete(cb)
         },
 
+        onError(cb) {
+            errorListeners.add(cb)
+            return () => errorListeners.delete(cb)
+        },
+
         destroy() {
             for (const peerId of Array.from(peers.keys())) {
                 removePeer(peerId)
@@ -304,6 +322,7 @@ export const createQrWebRtcTransport = (): QrWebRtcTransport => {
             messageListeners.host.clear()
             joinListeners.clear()
             leaveListeners.clear()
+            errorListeners.clear()
         },
     }
 }

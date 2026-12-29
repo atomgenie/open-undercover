@@ -87,6 +87,10 @@ export const gameReducer: Reducer<State, Actions> = (state, action) => {
                 darkMode: !state.darkMode,
             }
         case "ADD_PLAYER":
+            // Players are identified by name, and joins come from several phones
+            if (state.players.some(player => player.name === action.player.name)) {
+                return state
+            }
             return {
                 ...state,
                 players: [...state.players, action.player],

@@ -1,19 +1,13 @@
-import { SessionTransport, TransportChannel } from "./types"
+import { SessionTransport } from "./types"
 
 const APP_ID = "open-undercover-p2p-v1"
-const DEFAULT_CONNECT_TIMEOUT_MS = 8000
+const RELAY_TIMEOUT_MS = 8000
+const RELAY_POLL_MS = 100
 const ICE_SERVERS: RTCIceServer[] = [
     { urls: "stun:stun.l.google.com:19302" },
     { urls: "stun:stun1.l.google.com:19302" },
     { urls: "stun:stun.cloudflare.com:3478" },
 ]
-
-export class TrysteroUnavailableError extends Error {
-    constructor(message: string) {
-        super(message)
-        this.name = "TrysteroUnavailableError"
-    }
-}
 
 const toUint8Array = (data: unknown): Uint8Array => {
     if (data instanceof Uint8Array) return data
@@ -25,22 +19,20 @@ const toUint8Array = (data: unknown): Uint8Array => {
 }
 
 /**
- * Online serverless WebRTC transport backed by Trystero.
+ * Online serverless WebRTC transport backed by Trystero. Rejects when no signaling
+ * relay can be reached.
  * Dynamically imports Trystero so SSR / Next.js builds stay clean.
  */
 export const createTrysteroTransport = async (
     roomCode: string,
-    options?: { timeoutMs?: number },
 ): Promise<SessionTransport> => {
-    if (typeof window === "undefined") {
-        throw new TrysteroUnavailableError("Trystero requires a browser environment")
+    if (!navigator.onLine) {
+        throw new Error("This phone is offline.")
     }
 
-    if (typeof navigator !== "undefined" && navigator.onLine === false) {
-        throw new TrysteroUnavailableError("Device is offline")
-    }
-
-    const { joinRoom } = await import("trystero")
+    const { joinRoom, getRelaySockets } = await import("trystero").catch(() => {
+        throw new Error("Could not load the online mode. Check your connection.")
+    })
     const room = joinRoom(
         {
             appId: APP_ID,
@@ -50,70 +42,58 @@ export const createTrysteroTransport = async (
         roomCode,
     )
 
-    const yjsAction = room.makeAction<Uint8Array>("yjs")
-    const intentAction = room.makeAction<Uint8Array>("intent")
-    const hostAction = room.makeAction<Uint8Array>("host")
-
     const actions = {
-        yjs: yjsAction,
-        intent: intentAction,
-        host: hostAction,
+        yjs: room.makeAction<Uint8Array>("yjs"),
+        intent: room.makeAction<Uint8Array>("intent"),
+        host: room.makeAction<Uint8Array>("host"),
     }
 
-    const relayErrorListeners = new Set<(reason: string) => void>()
-    let failedBeforeReady: string | null = null
+    const errorListeners = new Set<(reason: string) => void>()
+    let relaysFailed = false
 
     const unsubError = room.onError(error => {
         if (error.code === "relay-failed") {
-            failedBeforeReady = error.message || "Unable to reach signaling relays"
-            relayErrorListeners.forEach(cb => cb(failedBeforeReady!))
+            relaysFailed = true
+            errorListeners.forEach(cb =>
+                cb("Online signaling lost. Check your internet connection."),
+            )
         } else if (
             error.code === "peer-connect-failed" ||
             error.code === "handshake-failed"
         ) {
-            relayErrorListeners.forEach(cb =>
+            errorListeners.forEach(cb =>
                 cb(
-                    "Direct P2P connection was blocked by the network. Try using the same Wi-Fi or Offline QR mode.",
+                    "A direct connection was blocked by the network. Try the same Wi-Fi or Offline QR mode.",
                 ),
             )
         }
     })
 
-    const timeoutMs = options?.timeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS
-    try {
-        await Promise.race([
-            room.ready.then(() => {
-                if (failedBeforeReady) {
-                    throw new TrysteroUnavailableError(failedBeforeReady)
-                }
-            }),
-            new Promise<never>((_, reject) => {
-                const timer = window.setTimeout(() => {
-                    reject(
-                        new TrysteroUnavailableError(
-                            "Signaling relays did not respond in time",
-                        ),
-                    )
-                }, timeoutMs)
-                room.ready.finally(() => window.clearTimeout(timer))
-            }),
-        ])
-    } catch (error) {
+    const destroy = () => {
         unsubError()
+        errorListeners.clear()
         void room.leave().catch(() => {})
-        if (error instanceof TrysteroUnavailableError) {
-            throw error
-        }
-        throw new TrysteroUnavailableError(
-            error instanceof Error ? error.message : "Failed to connect via Trystero",
+    }
+
+    // `room.ready` only means the local identity is set up. Without an open relay
+    // nobody can find the room, so wait for one before calling it online.
+    const hasOpenRelay = () =>
+        Object.values(getRelaySockets()).some(
+            socket => socket.readyState === WebSocket.OPEN,
         )
+    const deadline = Date.now() + RELAY_TIMEOUT_MS
+    while (!hasOpenRelay()) {
+        if (relaysFailed || Date.now() > deadline) {
+            destroy()
+            throw new Error("Could not reach the online relays.")
+        }
+        await new Promise(resolve => window.setTimeout(resolve, RELAY_POLL_MS))
     }
 
     return {
         protocol: "trystero",
-        send(channel: TransportChannel, data: Uint8Array, peerId?: string) {
-            const action = actions[channel]
-            void action
+        send(channel, data, peerId) {
+            void actions[channel]
                 .send(data, peerId ? { target: peerId } : undefined)
                 .catch(() => {})
         },
@@ -128,14 +108,10 @@ export const createTrysteroTransport = async (
         onPeerLeave(cb) {
             return room.onPeerLeave(context => cb(context.peerId))
         },
-        onRelayError(cb) {
-            relayErrorListeners.add(cb)
-            return () => relayErrorListeners.delete(cb)
+        onError(cb) {
+            errorListeners.add(cb)
+            return () => errorListeners.delete(cb)
         },
-        destroy() {
-            unsubError()
-            relayErrorListeners.clear()
-            void room.leave().catch(() => {})
-        },
+        destroy,
     }
 }

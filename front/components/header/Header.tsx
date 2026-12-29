@@ -6,6 +6,7 @@ import { useState } from "react"
 import { GameSettings } from "components/game-settings/GameSettings"
 import { ConfirmDialog } from "components/ui/ConfirmDialog"
 import { RoomDialog } from "components/session/RoomDialog"
+import { SessionNotice } from "components/session/SessionNotice"
 
 const headerButtonClass =
     "pop-border pop-shadow-sm pop-press h-11 min-w-11 px-3 rounded-xl bg-surface text-fg flex items-center justify-center gap-2 text-lg"
@@ -18,6 +19,8 @@ export const Header: React.FC = () => {
     const [resetOpen, setResetOpen] = useState(false)
     const [roomOpen, setRoomOpen] = useState(false)
 
+    const isLinkDown = session.connectionStatus !== "connected"
+
     const triggerDarkMode = () => {
         dispatch({
             type: "DARK_MODE",
@@ -26,24 +29,24 @@ export const Header: React.FC = () => {
 
     const confirmExit = () => {
         setResetOpen(false)
-        if (session.mode === "client") {
-            session.leaveRoom()
-            return
+        session.leaveRoom()
+        // A child phone gets its own local game back
+        if (session.mode !== "client") {
+            dispatch({ type: "CLEAR" })
         }
-        if (session.mode === "host") {
-            session.leaveRoom()
-        }
-        dispatch({
-            type: "CLEAR",
-        })
     }
 
     return (
         <header className="flex-shrink-0 pt-[env(safe-area-inset-top)]">
             <div className="mx-auto w-full max-w-xl px-4 pt-3 pb-1 flex items-center gap-2">
-                <div className="pop-border pop-shadow-sm bg-pop-purple text-white rounded-xl pl-1.5 pr-3 py-1 flex items-center gap-1.5 -rotate-2 flex-shrink-0">
+                <div className="pop-border pop-shadow-sm bg-pop-purple text-white rounded-xl px-1.5 py-1 flex items-center gap-1.5 -rotate-2 flex-shrink-0">
                     <Image src="/icons/LogoWhite.png" alt="" width={24} height={24} />
-                    <span className="font-extrabold tracking-tight uppercase text-[15px]">
+                    {/* The room code needs the space on phones */}
+                    <span
+                        className={`font-extrabold tracking-tight uppercase text-[15px] pr-1.5 ${
+                            session.isOnline ? "hidden sm:inline" : ""
+                        }`}
+                    >
                         Undercover
                     </span>
                 </div>
@@ -61,21 +64,17 @@ export const Header: React.FC = () => {
                 {session.mode === "client" && session.roomCode && (
                     <span
                         className={`pop-border h-11 px-2.5 rounded-xl flex items-center gap-1.5 text-xs font-extrabold ${
-                            session.connectionStatus === "reconnecting"
-                                ? "bg-pop-yellow text-ink"
-                                : "bg-surface text-fg"
+                            isLinkDown ? "bg-pop-yellow text-ink" : "bg-surface text-fg"
                         }`}
                         title={
-                            session.connectionStatus === "reconnecting"
-                                ? "Reconnecting to host"
+                            isLinkDown
+                                ? "Not connected to the host"
                                 : `Connected to room ${session.roomCode}`
                         }
                     >
                         <span
                             className={`h-2.5 w-2.5 rounded-full ${
-                                session.connectionStatus === "reconnecting"
-                                    ? "bg-pop-red animate-pulse"
-                                    : "bg-pop-mint"
+                                isLinkDown ? "bg-pop-red animate-pulse" : "bg-pop-mint"
                             }`}
                         />
                         <span className="tracking-wider">{session.roomCode}</span>
@@ -115,6 +114,11 @@ export const Header: React.FC = () => {
                     {state.darkMode ? <FiSun /> : <FiMoon />}
                 </button>
             </div>
+            {session.statusNotice && (
+                <div className="mx-auto w-full max-w-xl px-4 pt-2">
+                    <SessionNotice />
+                </div>
+            )}
             <GameSettings
                 open={
                     settingsOpen &&

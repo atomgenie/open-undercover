@@ -101,12 +101,6 @@ const getNextRoundStep = (step: ROUND_STEP): ROUND_STEP => {
 }
 
 export const roundReducer: Reducer<RoundState, ActionsRound> = (state, action) => {
-    if (action.type === "HYDRATE_ROUND") {
-        // Keep the host's authoritative public counters/winner intact even when
-        // living players' secret roles are redacted on child devices.
-        return { ...initalState, ...action.state }
-    }
-
     let newState: RoundState = state
 
     switch (action.type) {
@@ -123,37 +117,10 @@ export const roundReducer: Reducer<RoundState, ActionsRound> = (state, action) =
                 starterName: action.starterName,
             }
             break
-        case "SET_PLAYERS_ROUND":
-            newState = {
-                ...state,
-                players: action.players.map(p => ({ ...p, eliminatedAtVote: null })),
-            }
-            break
         case "NEXT_STEP":
             newState = {
                 ...state,
                 roundStep: getNextRoundStep(state.roundStep),
-            }
-            break
-        case "SET_WORDS":
-            newState = {
-                ...state,
-                undercoverWord: action.undercoverWord,
-                validWord: action.validWord,
-                wordPairIndex: action.wordPairIndex,
-                validWordIndex: action.validWordIndex,
-            }
-            break
-        case "SET_RULES":
-            newState = {
-                ...state,
-                continueAfterMrWhiteGuess: action.continueAfterMrWhiteGuess,
-            }
-            break
-        case "SET_STARTER":
-            newState = {
-                ...state,
-                starterName: action.starterName,
             }
             break
         case "MARK_WORD_SEEN":
@@ -166,7 +133,11 @@ export const roundReducer: Reducer<RoundState, ActionsRound> = (state, action) =
             }
             return newState
         case "CAST_VOTE": {
-            if (state.isEnd || state.mrWhiteGuessing) {
+            if (
+                state.roundStep !== ROUND_STEP.VOTE ||
+                state.isEnd ||
+                state.mrWhiteGuessing
+            ) {
                 return state
             }
             const voter = state.players.find(p => p.name === action.voterName && p.alive)
@@ -220,10 +191,7 @@ export const roundReducer: Reducer<RoundState, ActionsRound> = (state, action) =
                               type: "eject",
                               playerName: killedPlayer.name,
                           },
-                    starterName:
-                        action.nextStarterName !== undefined
-                            ? action.nextStarterName
-                            : state.starterName,
+                    starterName: action.nextStarterName,
                 }
             } else {
                 newState = state
@@ -235,8 +203,6 @@ export const roundReducer: Reducer<RoundState, ActionsRound> = (state, action) =
                 voteNuber: state.voteNuber + 1,
             }
             break
-        case "RESET":
-            return initalState
         case "SET_SCORE_ADDED":
             newState = {
                 ...state,
@@ -258,10 +224,7 @@ export const roundReducer: Reducer<RoundState, ActionsRound> = (state, action) =
                         playerName: guesser,
                         isCorrect: true,
                     },
-                    starterName:
-                        action.nextStarterName !== undefined
-                            ? action.nextStarterName
-                            : state.starterName,
+                    starterName: action.nextStarterName,
                 }
                 break
             }
@@ -271,9 +234,6 @@ export const roundReducer: Reducer<RoundState, ActionsRound> = (state, action) =
                 mrWhiteGuessing: null,
                 mrWhiteGuessedCorrectly: true,
                 mrWhiteWin: true,
-                isEnd: true,
-                winner: "mr_white",
-                undercoversAliveCount: getUndercoverAlive(state.players),
                 lastReveal: {
                     id: nextRevealId,
                     type: "mr_white_guess",
@@ -281,7 +241,7 @@ export const roundReducer: Reducer<RoundState, ActionsRound> = (state, action) =
                     isCorrect: true,
                 },
             }
-            return newState
+            break
         }
         case "MW_GUESS_WRONG": {
             const nextRevealId = (state.lastReveal?.id ?? 0) + 1
@@ -295,10 +255,7 @@ export const roundReducer: Reducer<RoundState, ActionsRound> = (state, action) =
                     playerName: guesser,
                     isCorrect: false,
                 },
-                starterName:
-                    action.nextStarterName !== undefined
-                        ? action.nextStarterName
-                        : state.starterName,
+                starterName: action.nextStarterName,
             }
             break
         }
@@ -310,9 +267,9 @@ export const roundReducer: Reducer<RoundState, ActionsRound> = (state, action) =
     if (newState.players.length > 0) {
         const civilsAlives = getCivilsAlive(newState.players)
         const undercoversAlives = getUndercoverAlive(newState.players)
-        const ended = newState.mrWhiteGuessing
-            ? false
-            : isEnd(undercoversAlives, civilsAlives)
+        const ended =
+            newState.mrWhiteWin ||
+            (!newState.mrWhiteGuessing && isEnd(undercoversAlives, civilsAlives))
         const winner: RoundWinner = newState.mrWhiteWin
             ? "mr_white"
             : ended
@@ -364,6 +321,7 @@ export const StoreRoundProvider: React.FC<PropsWithChildren> = ({ children }) =>
                     session.sendIntent({
                         type: "CAST_VOTE",
                         targetName: action.targetName,
+                        voteNumber: session.syncedRound?.roundState.voteNuber ?? 0,
                     })
                     return
                 case "SUBMIT_MR_WHITE_GUESS":
@@ -374,15 +332,15 @@ export const StoreRoundProvider: React.FC<PropsWithChildren> = ({ children }) =>
                     return
             }
         },
-        [session.mode, session.sendIntent],
+        [session.mode, session.sendIntent, session.syncedRound],
     )
 
-    const effectiveState =
-        session.mode === "client" &&
-        session.syncedRound &&
-        session.syncedRound.roundId === roundId
+    // Child phones never fall back to `localState`, which may hold their own local game
+    const syncedState =
+        session.syncedRound?.roundId === roundId
             ? session.syncedRound.roundState
-            : localState
+            : initalState
+    const effectiveState = session.mode === "client" ? syncedState : localState
 
     return (
         <StoreRoundContext.Provider value={{ state: effectiveState, dispatcher }}>

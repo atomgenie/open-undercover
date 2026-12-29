@@ -1,5 +1,4 @@
-import { PlayerRound } from "types/player"
-import { RoundState } from "./store"
+import { RoundSetup } from "helpers/undercover"
 
 export enum ROUND_STEP {
     INITIALISATION,
@@ -8,42 +7,12 @@ export enum ROUND_STEP {
     CONCLUSION,
 }
 
-interface InitRound {
+interface InitRound extends RoundSetup {
     type: "INIT_ROUND"
-    players: PlayerRound[]
-    validWord: string
-    undercoverWord: string
-    wordPairIndex: number
-    validWordIndex: 0 | 1
-    continueAfterMrWhiteGuess: boolean
-    starterName: string | null
-}
-
-interface SetPlayersRound {
-    type: "SET_PLAYERS_ROUND"
-    players: PlayerRound[]
 }
 
 interface NextStepAction {
     type: "NEXT_STEP"
-}
-
-interface SetWords {
-    type: "SET_WORDS"
-    validWord: string
-    undercoverWord: string
-    wordPairIndex: number
-    validWordIndex: 0 | 1
-}
-
-interface SetRules {
-    type: "SET_RULES"
-    continueAfterMrWhiteGuess: boolean
-}
-
-interface SetStarter {
-    type: "SET_STARTER"
-    starterName: string | null
 }
 
 interface MarkWordSeen {
@@ -62,15 +31,11 @@ interface KillPlayer {
     type: "KILL_PLAYER"
     playerName: string
     /** Next speaker if the round continues */
-    nextStarterName?: string | null
+    nextStarterName: string | null
 }
 
 interface IncrementVoteNumber {
     type: "INCR_VOTE_NB"
-}
-
-interface Reset {
-    type: "RESET"
 }
 
 interface SetScoreAdd {
@@ -79,12 +44,12 @@ interface SetScoreAdd {
 
 interface MrWhiteGuessCorrect {
     type: "MW_GUESS_CORRECT"
-    nextStarterName?: string | null
+    nextStarterName: string | null
 }
 
 interface MrWhiteGuessWrong {
     type: "MW_GUESS_WRONG"
-    nextStarterName?: string | null
+    nextStarterName: string | null
 }
 
 interface SubmitMrWhiteGuess {
@@ -92,25 +57,14 @@ interface SubmitMrWhiteGuess {
     guess: string
 }
 
-interface HydrateRound {
-    type: "HYDRATE_ROUND"
-    state: Partial<RoundState>
-}
-
 export type ActionsRound =
     | InitRound
-    | SetPlayersRound
     | NextStepAction
-    | SetWords
-    | SetRules
-    | SetStarter
     | MarkWordSeen
     | CastVote
     | KillPlayer
     | IncrementVoteNumber
-    | Reset
     | SetScoreAdd
     | MrWhiteGuessCorrect
     | MrWhiteGuessWrong
     | SubmitMrWhiteGuess
-    | HydrateRound

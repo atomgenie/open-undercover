@@ -1,11 +1,12 @@
 import { useStoreDispatch, useStoreState } from "helpers/redux"
 import { useRoundDispatcher, useRoundState } from "helpers/redux/round"
 import { useSession } from "helpers/session"
-import { Language, WORDS } from "helpers/words"
+import { Language } from "helpers/words"
 import { useMemo, useRef, useState } from "react"
 import { FiArrowRight, FiCheck, FiClock, FiEye } from "react-icons/fi"
 import { BottomBar } from "components/ui/BottomBar"
 import { PlayerRound } from "types/player"
+import { usePlayerSecret } from "../usePlayerSecret"
 import { CardStep, WordCard } from "./WordCard"
 
 /** Taps this close to the last card change are double taps. Matches the flip duration */
@@ -47,34 +48,7 @@ export const Distribution: React.FC = () => {
 
     const currentLanguage: Language = currentPlayerGlobal?.language ?? "fr"
 
-    const isMrWhite = useMemo(() => {
-        if (session.mode === "client") {
-            return session.mySecret?.isMrWhite ?? false
-        }
-        return currentPlayer?.isMrWhite ?? false
-    }, [session.mode, session.mySecret, currentPlayer])
-
-    const secretWord = useMemo(() => {
-        if (isMrWhite) return ""
-        if (session.mode === "client") {
-            return session.mySecret?.words?.[currentLanguage] ?? ""
-        }
-        if (!currentPlayer) return ""
-        const pair = WORDS[roundState.wordPairIndex]
-        if (!pair) return ""
-        const idx = currentPlayer.isUndercover
-            ? 1 - roundState.validWordIndex
-            : roundState.validWordIndex
-        return pair[currentLanguage][idx]
-    }, [
-        isMrWhite,
-        session.mode,
-        session.mySecret,
-        currentPlayer,
-        currentLanguage,
-        roundState.wordPairIndex,
-        roundState.validWordIndex,
-    ])
+    const secret = usePlayerSecret(activePlayerName)
 
     const handleLanguageChange = (lang: Language) => {
         if (!activePlayerName) return
@@ -124,17 +98,34 @@ export const Distribution: React.FC = () => {
         showStep("cover")
     }
 
+    const handleHostStartVote = () => {
+        // "Hide my word" was at the same spot: a double tap must not start the vote
+        if (!isDoubleTap()) {
+            roundDispatch({ type: "NEXT_STEP" })
+        }
+    }
+
     const handleSelectLocalPlayerOnHost = (playerName: string) => {
         if (session.mode !== "host") return
         setHostViewingLocalPlayer(playerName === session.myPlayerName ? null : playerName)
         showStep("cover")
     }
 
-    const waitingForSecret =
-        session.mode === "client" &&
-        (!session.mySecret || session.mySecret.playerName !== session.myPlayerName)
+    if (isMultiPhone && !currentPlayer) {
+        return (
+            <div className="flex-grow flex flex-col items-center justify-center gap-2 px-6 text-center">
+                <span className="text-4xl" aria-hidden="true">
+                    🍿
+                </span>
+                <p className="font-extrabold text-lg">You&apos;re in!</p>
+                <p className="text-sm font-semibold text-muted">
+                    This round already started. You will get a word in the next one.
+                </p>
+            </div>
+        )
+    }
 
-    if (!currentPlayer || waitingForSecret) {
+    if (!currentPlayer || !secret) {
         return (
             <div className="flex-grow flex items-center justify-center text-muted font-bold">
                 Shuffling roles…
@@ -250,8 +241,8 @@ export const Distribution: React.FC = () => {
                         key={activePlayerName}
                         playerName={currentPlayer.name}
                         playerGlobal={currentPlayerGlobal}
-                        isMrWhite={isMrWhite}
-                        word={secretWord}
+                        isMrWhite={secret.isMrWhite}
+                        word={secret.words?.[currentLanguage] ?? ""}
                         language={currentLanguage}
                         onLanguageChange={handleLanguageChange}
                         cardStep={cardStep}
@@ -353,7 +344,7 @@ export const Distribution: React.FC = () => {
                             cardStep !== "word" && (
                                 <button
                                     type="button"
-                                    onClick={() => roundDispatch({ type: "NEXT_STEP" })}
+                                    onClick={handleHostStartVote}
                                     className={`pop-border pop-shadow pop-press w-full h-14 px-4 rounded-2xl flex items-center justify-center gap-3 text-lg font-extrabold uppercase tracking-wide ${
                                         allSeen
                                             ? "bg-pop-purple text-white"

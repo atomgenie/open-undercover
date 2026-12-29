@@ -1,4 +1,4 @@
-import { Language, WORDS } from "helpers/words"
+import { LANGUAGES, WORDS } from "helpers/words"
 import { Player, PlayerRound } from "types/player"
 import { pickStarter } from "./starter"
 
@@ -66,8 +66,6 @@ export const createRoundSetup = (
     }
 }
 
-const ALL_LANGUAGES: Language[] = ["fr", "en", "es"]
-
 /** Matches Mr. White's guess against the civilians' word in any supported language */
 export const checkMrWhiteGuess = (
     guess: string,
@@ -80,10 +78,21 @@ export const checkMrWhiteGuess = (
     const pair = WORDS[wordPairIndex]
     if (!pair) return false
 
-    return ALL_LANGUAGES.some(
-        lang => trimmed === pair[lang][validWordIndex].toLowerCase(),
-    )
+    return LANGUAGES.some(lang => trimmed === pair[lang][validWordIndex].toLowerCase())
 }
+
+/** Checks Mr. White's guess and builds the round action that announces the result */
+export const resolveMrWhiteGuess = (
+    guess: string,
+    round: { players: PlayerRound[]; wordPairIndex: number; validWordIndex: 0 | 1 },
+    players: Player[],
+    random: () => number = Math.random,
+) => ({
+    type: checkMrWhiteGuess(guess, round.wordPairIndex, round.validWordIndex)
+        ? ("MW_GUESS_CORRECT" as const)
+        : ("MW_GUESS_WRONG" as const),
+    nextStarterName: pickStarter(round.players, players, random)?.name ?? null,
+})
 
 export interface VoteTally {
     /** Map from target player name to list of voters who picked them */

@@ -9,9 +9,10 @@ import {
     FiRefreshCw,
     FiShare2,
     FiSliders,
-    FiX,
 } from "react-icons/fi"
 import { ProtocolPreference, useSession } from "helpers/session"
+import { SheetDialog } from "components/ui/SheetDialog"
+import { SessionNotice } from "./SessionNotice"
 import { QrCode } from "./QrCode"
 import { QrScanner } from "./QrScanner"
 import { ProtocolSelector } from "./ProtocolSelector"
@@ -69,7 +70,7 @@ export const RoomDialog: React.FC<props> = ({ open, onClose }) => {
     }
 
     useEffect(() => {
-        if (!open) {
+        if (!open || session.activeProtocol !== "qr") {
             offerRequestId.current++
             if (pairingId) {
                 session.cancelQrPairing(pairingId)
@@ -83,20 +84,16 @@ export const RoomDialog: React.FC<props> = ({ open, onClose }) => {
             return
         }
 
-        if (session.activeProtocol === "qr" && !offerCode && !generating) {
+        if (!offerCode && !generating) {
             void generateOffer()
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [open, session.activeProtocol])
 
+    // Either the phone made it, or the notice says why it did not
     useEffect(() => {
-        if (!open) return
-        const onKeyDown = (e: KeyboardEvent) => {
-            if (e.key === "Escape") onClose()
-        }
-        window.addEventListener("keydown", onKeyDown)
-        return () => window.removeEventListener("keydown", onKeyDown)
-    }, [open, onClose])
+        setPairingStatus(null)
+    }, [session.connectedPlayers.length, session.statusNotice])
 
     if (!open || !session.roomCode) return null
 
@@ -131,11 +128,10 @@ export const RoomDialog: React.FC<props> = ({ open, onClose }) => {
         if (!pairingId) return
         setScanningAnswer(false)
         setPairingError(null)
+        session.clearNotice()
         try {
             await session.acceptQrAnswer(pairingId, raw.trim())
-            setPairingStatus(
-                "Response accepted! Phone is connecting — tap below to pair the next phone.",
-            )
+            setPairingStatus("Response accepted! The phone is connecting…")
             setPairingId(null)
             setOfferCode(null)
         } catch (err) {
@@ -146,191 +142,151 @@ export const RoomDialog: React.FC<props> = ({ open, onClose }) => {
     }
 
     const handleProtocolSwitch = async (pref: ProtocolPreference) => {
-        offerRequestId.current++
         setSwitching(true)
-        setGenerating(false)
-        setPairingId(null)
-        setOfferCode(null)
-        setScanningAnswer(false)
-        setPairingStatus(null)
-        setPairingError(null)
         await session.switchHostProtocol(pref)
         setSwitching(false)
     }
 
     return (
-        <div
-            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-ink/50 animate-fade-in sm:p-4"
-            onClick={onClose}
+        <SheetDialog
+            title={`Room ${session.roomCode}`}
+            subtitle={`${session.activeProtocol === "qr" ? "Offline · QR WebRTC" : "Online · Trystero"} · ${session.connectedPlayers.length} connected`}
+            icon={<FiRadio />}
+            onClose={onClose}
         >
-            <div
-                role="dialog"
-                aria-modal="true"
-                aria-labelledby="room-dialog-title"
-                className="w-full sm:max-w-md max-h-[90dvh] flex flex-col bg-paper text-fg border-ink border-t-[2.5px] sm:border-[2.5px] rounded-t-3xl sm:rounded-3xl sm:pop-shadow animate-slide-in-up sm:animate-pop-in"
-                onClick={e => e.stopPropagation()}
-            >
-                <div className="flex justify-center pt-2 sm:hidden" aria-hidden="true">
-                    <div className="h-1.5 w-12 rounded-full bg-ink/30 dark:bg-fg/30" />
-                </div>
+            <SessionNotice />
 
-                <div className="flex items-center gap-3 px-4 pt-3 pb-2">
-                    <div className="pop-border bg-pop-purple text-white h-9 w-9 rounded-xl flex items-center justify-center -rotate-6">
-                        <FiRadio />
-                    </div>
-                    <div className="flex-grow min-w-0">
-                        <h2
-                            id="room-dialog-title"
-                            className="text-2xl font-extrabold tracking-tight leading-none"
+            {session.activeProtocol === "trystero" ? (
+                <div className="flex flex-col items-center gap-3 text-center">
+                    <p className="text-sm font-semibold text-muted">
+                        Friends scan this QR code or enter code{" "}
+                        <strong className="text-fg tracking-wider">
+                            {session.roomCode}
+                        </strong>
+                    </p>
+                    <QrCode value={shareUrl} label={`Join room ${session.roomCode}`} />
+                    <div className="flex gap-2 w-full">
+                        <button
+                            type="button"
+                            onClick={() => handleCopy(shareUrl)}
+                            className="pop-border pop-shadow-sm pop-press flex-1 h-11 rounded-xl bg-surface font-bold text-sm flex items-center justify-center gap-2"
                         >
-                            Room {session.roomCode}
-                        </h2>
-                        <span className="text-xs font-bold text-muted">
-                            {session.activeProtocol === "qr"
-                                ? "Offline · QR WebRTC"
-                                : "Online · Trystero"}{" "}
-                            · {session.connectedPlayers.length} connected
-                        </span>
+                            {copied ? <FiCheck /> : <FiCopy />}
+                            <span>{copied ? "Copied!" : "Copy link"}</span>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={handleShare}
+                            className="pop-border pop-shadow-sm pop-press flex-1 h-11 rounded-xl bg-pop-yellow text-ink font-extrabold text-sm flex items-center justify-center gap-2"
+                        >
+                            <FiShare2 />
+                            <span>Share</span>
+                        </button>
                     </div>
-                    <button
-                        type="button"
-                        className="pop-border pop-shadow-sm pop-press h-10 w-10 flex items-center justify-center rounded-xl bg-surface text-xl"
-                        onClick={onClose}
-                        aria-label="Close"
-                    >
-                        <FiX />
-                    </button>
                 </div>
-
-                <div className="flex-grow overflow-y-auto px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] flex flex-col gap-4">
-                    {session.activeProtocol === "trystero" ? (
-                        <div className="flex flex-col items-center gap-3 text-center">
-                            <p className="text-sm font-semibold text-muted">
-                                Friends scan this QR code or enter code{" "}
-                                <strong className="text-fg tracking-wider">
-                                    {session.roomCode}
-                                </strong>
-                            </p>
-                            <QrCode
-                                value={shareUrl}
-                                label={`Join room ${session.roomCode}`}
+            ) : (
+                <div className="flex flex-col items-center gap-3 text-center">
+                    {scanningAnswer ? (
+                        <>
+                            <QrScanner
+                                hint="Scan the player's response QR code"
+                                pastePlaceholder="Or paste OU2:… response code"
+                                onScan={handleAnswerScanned}
                             />
+                            <button
+                                type="button"
+                                onClick={() => setScanningAnswer(false)}
+                                className="text-xs font-bold text-muted underline"
+                            >
+                                Back to invite QR
+                            </button>
+                        </>
+                    ) : generating ? (
+                        <div className="pop-border bg-surface rounded-2xl w-full py-10 px-4 flex flex-col items-center gap-2">
+                            <FiRefreshCw className="text-2xl animate-spin text-pop-purple" />
+                            <span className="text-sm font-extrabold">
+                                Generating pairing QR…
+                            </span>
+                        </div>
+                    ) : offerCode ? (
+                        <>
+                            <p className="text-sm font-semibold text-muted">
+                                <strong>Step 1:</strong> Have the next player scan this
+                                invite QR.
+                            </p>
+                            <QrCode value={offerCode} label="Offline invite QR" />
                             <div className="flex gap-2 w-full">
                                 <button
                                     type="button"
-                                    onClick={() => handleCopy(shareUrl)}
-                                    className="pop-border pop-shadow-sm pop-press flex-1 h-11 rounded-xl bg-surface font-bold text-sm flex items-center justify-center gap-2"
+                                    onClick={() => handleCopy(offerCode)}
+                                    className="pop-border pop-press h-11 px-3 rounded-xl bg-surface font-bold text-xs flex items-center gap-1.5"
                                 >
                                     {copied ? <FiCheck /> : <FiCopy />}
-                                    <span>{copied ? "Copied!" : "Copy link"}</span>
+                                    <span>{copied ? "Copied" : "Copy"}</span>
                                 </button>
                                 <button
                                     type="button"
-                                    onClick={handleShare}
-                                    className="pop-border pop-shadow-sm pop-press flex-1 h-11 rounded-xl bg-pop-yellow text-ink font-extrabold text-sm flex items-center justify-center gap-2"
+                                    onClick={() => setScanningAnswer(true)}
+                                    className="pop-border pop-shadow pop-press flex-grow h-11 rounded-xl bg-pop-purple text-white font-extrabold text-sm flex items-center justify-center gap-2"
                                 >
-                                    <FiShare2 />
-                                    <span>Share</span>
+                                    <FiCamera />
+                                    <span>Step 2: Scan response QR</span>
                                 </button>
                             </div>
-                        </div>
+                        </>
                     ) : (
-                        <div className="flex flex-col items-center gap-3 text-center">
-                            {scanningAnswer ? (
-                                <>
-                                    <QrScanner
-                                        hint="Scan the player's response QR code"
-                                        pastePlaceholder="Or paste OU2:… response code"
-                                        onScan={handleAnswerScanned}
-                                    />
-                                    <button
-                                        type="button"
-                                        onClick={() => setScanningAnswer(false)}
-                                        className="text-xs font-bold text-muted underline"
-                                    >
-                                        Back to invite QR
-                                    </button>
-                                </>
-                            ) : generating ? (
-                                <div className="pop-border bg-surface rounded-2xl w-full py-10 px-4 flex flex-col items-center gap-2">
-                                    <FiRefreshCw className="text-2xl animate-spin text-pop-purple" />
-                                    <span className="text-sm font-extrabold">
-                                        Generating pairing QR…
-                                    </span>
-                                </div>
-                            ) : offerCode ? (
-                                <>
-                                    <p className="text-sm font-semibold text-muted">
-                                        <strong>Step 1:</strong> Have the next player scan
-                                        this invite QR.
-                                    </p>
-                                    <QrCode value={offerCode} label="Offline invite QR" />
-                                    <div className="flex gap-2 w-full">
-                                        <button
-                                            type="button"
-                                            onClick={() => handleCopy(offerCode)}
-                                            className="pop-border pop-press h-11 px-3 rounded-xl bg-surface font-bold text-xs flex items-center gap-1.5"
-                                        >
-                                            {copied ? <FiCheck /> : <FiCopy />}
-                                            <span>{copied ? "Copied" : "Copy"}</span>
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => setScanningAnswer(true)}
-                                            className="pop-border pop-shadow pop-press flex-grow h-11 rounded-xl bg-pop-purple text-white font-extrabold text-sm flex items-center justify-center gap-2"
-                                        >
-                                            <FiCamera />
-                                            <span>Step 2: Scan response QR</span>
-                                        </button>
-                                    </div>
-                                </>
-                            ) : (
-                                <button
-                                    type="button"
-                                    onClick={generateOffer}
-                                    className="pop-border pop-shadow pop-press w-full h-12 rounded-2xl bg-pop-purple text-white font-extrabold flex items-center justify-center gap-2"
-                                >
-                                    <FiRefreshCw />
-                                    <span>Pair next phone</span>
-                                </button>
-                            )}
-
-                            {pairingStatus && (
-                                <div className="pop-border bg-pop-mint text-ink rounded-xl px-3 py-2 text-xs font-extrabold w-full">
-                                    {pairingStatus}
-                                </div>
-                            )}
-                            {pairingError && (
-                                <div
-                                    role="alert"
-                                    className="pop-border bg-pop-red text-ink rounded-xl px-3 py-2 text-xs font-bold w-full"
-                                >
-                                    {pairingError}
-                                </div>
-                            )}
-                        </div>
-                    )}
-
-                    <div className="border-t-2 border-ink/15 dark:border-fg/15 pt-3 flex flex-col gap-2">
                         <button
                             type="button"
-                            onClick={() => setShowAdvanced(prev => !prev)}
-                            className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-muted hover:text-fg self-start"
+                            onClick={generateOffer}
+                            className="pop-border pop-shadow pop-press w-full h-12 rounded-2xl bg-pop-purple text-white font-extrabold flex items-center justify-center gap-2"
                         >
-                            <FiSliders />
-                            <span>Advanced · Switch protocol</span>
-                            {showAdvanced ? <FiChevronUp /> : <FiChevronDown />}
+                            <FiRefreshCw />
+                            <span>Pair next phone</span>
                         </button>
-                        {showAdvanced && (
-                            <ProtocolSelector
-                                value={session.protocolPreference}
-                                onChange={handleProtocolSwitch}
-                                disabled={switching}
-                            />
-                        )}
-                    </div>
+                    )}
+
+                    {pairingStatus && (
+                        <div className="pop-border bg-pop-mint text-ink rounded-xl px-3 py-2 text-xs font-extrabold w-full">
+                            {pairingStatus}
+                        </div>
+                    )}
+                    {pairingError && (
+                        <div
+                            role="alert"
+                            className="pop-border bg-pop-red text-ink rounded-xl px-3 py-2 text-xs font-bold w-full"
+                        >
+                            {pairingError}
+                        </div>
+                    )}
                 </div>
+            )}
+
+            <div className="border-t-2 border-ink/15 dark:border-fg/15 pt-3 flex flex-col gap-2">
+                <button
+                    type="button"
+                    onClick={() => setShowAdvanced(prev => !prev)}
+                    className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-muted hover:text-fg self-start"
+                >
+                    <FiSliders />
+                    <span>Advanced · Switch protocol</span>
+                    {showAdvanced ? <FiChevronUp /> : <FiChevronDown />}
+                </button>
+                {showAdvanced && (
+                    <ProtocolSelector
+                        value={session.protocolPreference}
+                        onChange={handleProtocolSwitch}
+                        disabled={switching}
+                    />
+                )}
+                {session.error && (
+                    <div
+                        role="alert"
+                        className="pop-border bg-pop-red text-ink rounded-xl px-3 py-2 text-xs font-bold"
+                    >
+                        {session.error}
+                    </div>
+                )}
             </div>
-        </div>
+        </SheetDialog>
     )
 }

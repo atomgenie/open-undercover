@@ -82,8 +82,21 @@ kept device-local), while sending each player's secret word privately over the p
 channel. `client` phones read from the synced `Y.Doc` through the same `useStoreState` /
 `useRoundState` hooks and forward player intents (join, photo, language, word seen, vote,
 Mr. White guess) to the host. By default the transport uses Trystero (online) with
-automatic fallback to Offline QR WebRTC; users can pick the protocol explicitly under
-Advanced settings.
+automatic fallback to Offline QR WebRTC when no relay answers; users can pick the protocol
+explicitly under Advanced settings.
+
+- `SessionProvider` keeps what the UI sees in one `SessionView`, written only through
+  `update()`. Anything that ends a room or a join goes through `resetSession()`. After an
+  `await`, compare `attemptRef` before touching the session: the user may have cancelled.
+- The host never trusts a phone: `parseClientIntent` (`intent.ts`) validates messages, and
+  `PlayerRoster` (`roster.ts`) maps each connection to the one player it can act for. A
+  per-tab token lets a phone that reloaded take its seat back.
+- Read secret words with `usePlayerSecret` (`components/round/`), never from the round
+  state: roles and words are blanked out there on child phones.
+- Trystero's `room.ready` does not mean that a relay is reachable. Trystero also throws
+  when joining a room twice, so never open a second transport for the current room.
+- To test, open the app in several browser windows. Isolated browser profiles may need
+  `--disable-features=WebRtcHideLocalIpsWithMdns` to reach each other.
 
 ## Conventions and gotchas
 
@@ -143,7 +156,7 @@ Markdown files are excluded (see `front/.prettierignore`).
 - `bun test` with `bun:test` (`describe` / `test` / `expect`). Test files sit next to
   the code as `*.test.ts`.
 - Only pure modules are covered (`helpers/undercover`, `helpers/player`,
-  `helpers/photo`, `helpers/seo`, `helpers/words`, `helpers/session`). There is no React
+  `helpers/photo`, `helpers/seo`, `helpers/words`, `helpers/session`, the round reducer). There is no React
   or DOM test setup. Verify UI changes in the browser.
 
 ## Git

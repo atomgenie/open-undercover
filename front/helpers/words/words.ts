@@ -2,6 +2,8 @@ import wordsI18n from "./words-i18n.json"
 
 export type Language = "fr" | "en" | "es"
 
+export const LANGUAGES: Language[] = ["fr", "en", "es"]
+
 export const LANGUAGE_LABELS: Record<Language, string> = {
     fr: "FR",
     en: "EN",

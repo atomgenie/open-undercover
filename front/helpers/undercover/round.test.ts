@@ -1,7 +1,12 @@
 import { describe, expect, test } from "bun:test"
 import { Player, PlayerRound } from "types/player"
 import { WORDS } from "helpers/words"
-import { checkMrWhiteGuess, createRoundSetup, getVoteTally } from "./round"
+import {
+    checkMrWhiteGuess,
+    createRoundSetup,
+    getVoteTally,
+    resolveMrWhiteGuess,
+} from "./round"
 
 const makePlayers = (names: string[]): Player[] => names.map(name => ({ name, score: 0 }))
 
@@ -55,6 +60,26 @@ describe("checkMrWhiteGuess", () => {
         expect(checkMrWhiteGuess(pair.es[0], 0, 0)).toBe(true)
         expect(checkMrWhiteGuess(pair.fr[1], 0, 0)).toBe(false)
         expect(checkMrWhiteGuess("   ", 0, 0)).toBe(false)
+    })
+})
+
+describe("resolveMrWhiteGuess", () => {
+    test("announces the result and picks the next starter among living players", () => {
+        const round = {
+            players: makeRoundPlayers([{ name: "Alice", alive: false }, { name: "Bob" }]),
+            wordPairIndex: 0,
+            validWordIndex: 0 as const,
+        }
+        const players = makePlayers(["Alice", "Bob"])
+
+        expect(resolveMrWhiteGuess(WORDS[0].en[0], round, players)).toEqual({
+            type: "MW_GUESS_CORRECT",
+            nextStarterName: "Bob",
+        })
+        expect(resolveMrWhiteGuess("nope", round, players)).toEqual({
+            type: "MW_GUESS_WRONG",
+            nextStarterName: "Bob",
+        })
     })
 })
 

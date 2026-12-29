@@ -1,7 +1,7 @@
 import { useStoreState } from "helpers/redux"
 import { useRoundDispatcher, useRoundState } from "helpers/redux/round"
 import { useSession } from "helpers/session"
-import { checkMrWhiteGuess, pickStarter } from "helpers/undercover"
+import { resolveMrWhiteGuess } from "helpers/undercover"
 import { useState } from "react"
 
 export const MrWhiteGuess: React.FC = () => {
@@ -33,18 +33,7 @@ export const MrWhiteGuess: React.FC = () => {
             return
         }
 
-        const isCorrect = checkMrWhiteGuess(
-            trimmed,
-            roundState.wordPairIndex,
-            roundState.validWordIndex,
-        )
-        const nextStarterName = pickStarter(roundState.players, players)?.name ?? null
-
-        if (isCorrect) {
-            roundDispatch({ type: "MW_GUESS_CORRECT", nextStarterName })
-        } else {
-            roundDispatch({ type: "MW_GUESS_WRONG", nextStarterName })
-        }
+        roundDispatch(resolveMrWhiteGuess(trimmed, roundState, players))
         setGuess("")
     }
 

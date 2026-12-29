@@ -10,12 +10,12 @@ import {
     useState,
 } from "react"
 import * as Y from "yjs"
-import { State } from "helpers/redux/store"
+import { GAME_STEPS, initialState, State } from "helpers/redux/store"
 import { Actions } from "helpers/redux/actions"
 import { RoundState } from "helpers/redux/round/store"
 import { ActionsRound } from "helpers/redux/round/actions"
-import { checkMrWhiteGuess, pickStarter } from "helpers/undercover"
-import { isPlayerNameValid } from "helpers/player"
+import { resolveMrWhiteGuess } from "helpers/undercover"
+import { Player } from "types/player"
 import {
     ActiveProtocol,
     ClientIntent,
@@ -27,6 +27,9 @@ import {
     SessionTransport,
 } from "./types"
 import { decodeJson, encodeJson, generateRoomCode, normalizeRoomCode } from "./codec"
+import { getClientToken, saveLastUsedPlayerName } from "./identity"
+import { cleanPlayerName, parseClientIntent } from "./intent"
+import { PlayerRoster } from "./roster"
 import {
     getPlayerSecret,
     readGameStateFromYDoc,
@@ -34,43 +37,17 @@ import {
     writeGameStateToYDoc,
     writeRoundStateToYDoc,
 } from "./sync"
-import { createTrysteroTransport, TrysteroUnavailableError } from "./trysteroTransport"
+import { createTrysteroTransport } from "./trysteroTransport"
 import { createQrWebRtcTransport, QrWebRtcTransport } from "./qrWebRtcTransport"
 
-const CLIENT_TOKEN_KEY = "OPEN_UNDERCOVER_CLIENT_TOKEN"
-const LAST_NAME_KEY = "OPEN_UNDERCOVER_LAST_NAME"
+/** Leaves time to be found through the relays, then for a full connection attempt (15s) */
+const JOIN_TIMEOUT_MS = 30_000
+/** Lets the last messages reach the other phones before the connections close */
+const CLOSE_FLUSH_MS = 500
 
-const getClientToken = (): string => {
-    if (typeof window === "undefined") return "ssr"
-    const existing = window.sessionStorage.getItem(CLIENT_TOKEN_KEY)
-    if (existing) return existing
-    const generated =
-        typeof crypto !== "undefined" && "randomUUID" in crypto
-            ? crypto.randomUUID()
-            : `${Date.now()}-${Math.random().toString(36).slice(2)}`
-    window.sessionStorage.setItem(CLIENT_TOKEN_KEY, generated)
-    return generated
-}
-
-export const getLastUsedPlayerName = (): string => {
-    if (typeof window === "undefined") return ""
-    return window.localStorage.getItem(LAST_NAME_KEY) ?? ""
-}
-
-export const saveLastUsedPlayerName = (name: string) => {
-    if (typeof window === "undefined") return
-    const trimmed = name.trim()
-    if (trimmed) {
-        window.localStorage.setItem(LAST_NAME_KEY, trimmed)
-    }
-}
-
-export interface SessionContextValue {
+/** What the UI can see of the session */
+interface SessionView {
     mode: SessionMode
-    /** True in single-phone (`local`) or `host` mode; false on child phones */
-    isController: boolean
-    /** True in multi-phone (`host` or `client`) mode */
-    isOnline: boolean
     roomCode: string | null
     protocolPreference: ProtocolPreference
     activeProtocol: ActiveProtocol
@@ -83,12 +60,35 @@ export interface SessionContextValue {
     hostPlayerName: string | null
     /** Player names currently connected (always includes host in host mode) */
     connectedPlayers: string[]
-    /** Private word/role info for this phone in multi-phone mode */
+    /** Private word/role info received from the host (child phones only) */
     mySecret: PlayerSecret | null
     /** Latest synced game state (populated on child phones) */
     syncedGameState: State | null
     /** Latest synced round state (populated on child phones) */
     syncedRound: { roundId: number; roundState: RoundState } | null
+}
+
+const IDLE_VIEW: SessionView = {
+    mode: "local",
+    roomCode: null,
+    protocolPreference: "auto",
+    activeProtocol: null,
+    connectionStatus: "idle",
+    statusNotice: null,
+    error: null,
+    myPlayerName: null,
+    hostPlayerName: null,
+    connectedPlayers: [],
+    mySecret: null,
+    syncedGameState: null,
+    syncedRound: null,
+}
+
+export interface SessionContextValue extends SessionView {
+    /** True in single-phone (`local`) or `host` mode; false on child phones */
+    isController: boolean
+    /** True in multi-phone (`host` or `client`) mode */
+    isOnline: boolean
 
     setProtocolPreference: (pref: ProtocolPreference) => void
     clearNotice: () => void
@@ -99,7 +99,7 @@ export interface SessionContextValue {
         hostName: string,
         options?: { protocol?: ProtocolPreference; photo?: string },
     ) => Promise<{ ok: boolean; protocol: ActiveProtocol }>
-    /** Host: switch transport protocol without resetting the game */
+    /** Host: switch protocol without resetting the game. Connected phones must rejoin */
     switchHostProtocol: (pref: ProtocolPreference) => Promise<void>
     /** Host (QR mode): create a pairing offer QR string for one child phone */
     createQrOffer: () => Promise<{ pairingId: string; offerCode: string }>
@@ -120,8 +120,8 @@ export interface SessionContextValue {
         playerName: string,
         options?: { photo?: string },
     ) => Promise<{ roomCode: string; answerCode: string }>
-    /** Leave the current room (or end it as host) and return to local mode */
-    leaveRoom: (options?: { silent?: boolean }) => void
+    /** Leave the room, end it as host, or cancel a join. Returns to local mode */
+    leaveRoom: () => void
 
     /** Client: send a player-scoped intent to the host */
     sendIntent: (intent: ClientIntent) => void
@@ -140,21 +140,9 @@ const noop = () => {}
 const noopUnsub = () => noop
 
 const SessionContext = createContext<SessionContextValue>({
-    mode: "local",
+    ...IDLE_VIEW,
     isController: true,
     isOnline: false,
-    roomCode: null,
-    protocolPreference: "auto",
-    activeProtocol: null,
-    connectionStatus: "idle",
-    statusNotice: null,
-    error: null,
-    myPlayerName: null,
-    hostPlayerName: null,
-    connectedPlayers: [],
-    mySecret: null,
-    syncedGameState: null,
-    syncedRound: null,
     setProtocolPreference: noop,
     clearNotice: noop,
     clearError: noop,
@@ -173,873 +161,676 @@ const SessionContext = createContext<SessionContextValue>({
     publishRoundState: noop,
 })
 
-export const SessionProvider: React.FC<PropsWithChildren> = ({ children }) => {
-    const [mode, setMode] = useState<SessionMode>("local")
-    const [roomCode, setRoomCode] = useState<string | null>(null)
-    const [protocolPreference, setProtocolPreference] =
-        useState<ProtocolPreference>("auto")
-    const [activeProtocol, setActiveProtocol] = useState<ActiveProtocol>(null)
-    const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>("idle")
-    const [statusNotice, setStatusNotice] = useState<string | null>(null)
-    const [error, setError] = useState<string | null>(null)
-    const [myPlayerName, setMyPlayerName] = useState<string | null>(null)
-    const [hostPlayerName, setHostPlayerName] = useState<string | null>(null)
-    const [connectedPlayers, setConnectedPlayers] = useState<string[]>([])
-    const [mySecret, setMySecret] = useState<PlayerSecret | null>(null)
-    const [syncedGameState, setSyncedGameState] = useState<State | null>(null)
-    const [syncedRound, setSyncedRound] = useState<{
-        roundId: number
-        roundState: RoundState
-    } | null>(null)
+const errorMessage = (error: unknown, fallback: string) =>
+    error instanceof Error ? error.message : fallback
 
-    const modeRef = useRef<SessionMode>("local")
-    const roomCodeRef = useRef<string | null>(null)
-    const myPlayerNameRef = useRef<string | null>(null)
-    const hostPlayerNameRef = useRef<string | null>(null)
+export const SessionProvider: React.FC<PropsWithChildren> = ({ children }) => {
+    // The ref is always up to date, unlike the state, which transport callbacks would
+    // read from an old render. Only write them through `update`.
+    const [view, setView] = useState<SessionView>(IDLE_VIEW)
+    const viewRef = useRef<SessionView>(IDLE_VIEW)
+    const update = useCallback((patch: Partial<SessionView>) => {
+        viewRef.current = { ...viewRef.current, ...patch }
+        setView(viewRef.current)
+    }, [])
 
     const ydocRef = useRef<Y.Doc | null>(null)
     const transportRef = useRef<SessionTransport | null>(null)
     const qrTransportRef = useRef<QrWebRtcTransport | null>(null)
     const transportUnsubsRef = useRef<(() => void)[]>([])
+    /** Bumped by every connection or exit, so a slow connection can tell it is stale */
+    const attemptRef = useRef(0)
 
-    // Host-side state refs
+    // Host-side refs
     const hostGameDispatchRef = useRef<Dispatch<Actions> | null>(null)
     const hostRoundDispatchRef = useRef<Dispatch<ActionsRound> | null>(null)
     const getLocalDarkModeRef = useRef<() => boolean>(() => false)
-    const latestHostGameStateRef = useRef<State | null>(null)
-    const latestHostRoundRef = useRef<{ roundId: number; roundState: RoundState } | null>(
+    const latestGameRef = useRef<State | null>(null)
+    const latestRoundRef = useRef<{ roundId: number; roundState: RoundState } | null>(
         null,
     )
-    const peerToPlayerRef = useRef<Map<string, string>>(new Map())
-    const tokenToPlayerRef = useRef<Map<string, string>>(new Map())
+    const rosterRef = useRef(new PlayerRoster())
     const lastSentSecretRef = useRef<Map<string, string>>(new Map())
 
-    // Client-side state refs
+    // Client-side refs
     const hostPeerIdRef = useRef<string | null>(null)
     const pendingJoinRef = useRef<{
         playerName: string
         photo?: string
-        resolve?: (ok: boolean) => void
+        /** Called once, when the host answers or the join is given up */
+        settle: (ok: boolean) => void
     } | null>(null)
 
-    useEffect(() => {
-        modeRef.current = mode
-    }, [mode])
+    const setProtocolPreference = useCallback(
+        (protocolPreference: ProtocolPreference) => update({ protocolPreference }),
+        [update],
+    )
+    const clearNotice = useCallback(() => update({ statusNotice: null }), [update])
+    const clearError = useCallback(() => update({ error: null }), [update])
 
-    const clearNotice = useCallback(() => setStatusNotice(null), [])
-    const clearError = useCallback(() => setError(null), [])
+    // --- Lifecycle ---------------------------------------------------------------
 
-    const teardownTransport = useCallback(() => {
-        for (const unsub of transportUnsubsRef.current) {
-            try {
-                unsub()
-            } catch {}
-        }
+    const closeTransport = useCallback((options?: { flush: boolean }) => {
+        transportUnsubsRef.current.forEach(unsub => unsub())
         transportUnsubsRef.current = []
-        transportRef.current?.destroy()
+
+        const transport = transportRef.current
         transportRef.current = null
         qrTransportRef.current = null
         hostPeerIdRef.current = null
-    }, [])
 
-    const teardownDoc = useCallback(() => {
-        ydocRef.current?.destroy()
-        ydocRef.current = null
-    }, [])
-
-    const computeHostConnectedPlayers = useCallback((): string[] => {
-        const set = new Set<string>()
-        if (hostPlayerNameRef.current) {
-            set.add(hostPlayerNameRef.current)
-        }
-        for (const playerName of peerToPlayerRef.current.values()) {
-            set.add(playerName)
-        }
-        return Array.from(set).sort()
-    }, [])
-
-    const syncConnectedPlayersToDoc = useCallback(() => {
-        const list = computeHostConnectedPlayers()
-        setConnectedPlayers(list)
-        if (ydocRef.current && latestHostGameStateRef.current) {
-            writeGameStateToYDoc(
-                ydocRef.current,
-                latestHostGameStateRef.current,
-                hostPlayerNameRef.current,
-                list,
-            )
-        }
-    }, [computeHostConnectedPlayers])
-
-    const sendSecretToPeer = useCallback((peerId: string, playerName: string) => {
-        const transport = transportRef.current
-        const roundInfo = latestHostRoundRef.current
-        if (!transport || !roundInfo) return
-
-        const secret = getPlayerSecret(
-            roundInfo.roundState,
-            roundInfo.roundId,
-            playerName,
-        )
-        const serialized = JSON.stringify(secret)
-        if (lastSentSecretRef.current.get(peerId) === serialized) {
-            return
-        }
-        lastSentSecretRef.current.set(peerId, serialized)
-        const msg: HostMessage = { type: "SECRET", secret }
-        transport.send("host", encodeJson(msg), peerId)
-    }, [])
-
-    const broadcastAllSecrets = useCallback(() => {
-        const roundInfo = latestHostRoundRef.current
-        if (roundInfo && hostPlayerNameRef.current) {
-            setMySecret(
-                getPlayerSecret(
-                    roundInfo.roundState,
-                    roundInfo.roundId,
-                    hostPlayerNameRef.current,
-                ),
-            )
+        if (options?.flush && transport) {
+            window.setTimeout(() => transport.destroy(), CLOSE_FLUSH_MS)
         } else {
-            setMySecret(null)
+            transport?.destroy()
         }
+    }, [])
 
-        for (const [peerId, playerName] of peerToPlayerRef.current.entries()) {
-            sendSecretToPeer(peerId, playerName)
-        }
-    }, [sendSecretToPeer])
+    /** Drops everything about the current room or join, and goes back to local mode */
+    const resetSession = useCallback(
+        (patch: Partial<SessionView> = {}) => {
+            const flush = viewRef.current.mode === "host"
+            const pending = pendingJoinRef.current
+            pendingJoinRef.current = null
+            attemptRef.current++
+
+            closeTransport({ flush })
+            ydocRef.current?.destroy()
+            ydocRef.current = null
+            rosterRef.current.clear()
+            lastSentSecretRef.current.clear()
+            latestGameRef.current = null
+            latestRoundRef.current = null
+
+            update({
+                ...IDLE_VIEW,
+                protocolPreference: viewRef.current.protocolPreference,
+                ...patch,
+            })
+            pending?.settle(false)
+        },
+        [closeTransport, update],
+    )
+
+    /** Makes `transport` the current one, replacing (and closing) any previous one */
+    const attachTransport = useCallback(
+        (transport: SessionTransport, unsubs: () => (() => void)[]) => {
+            closeTransport({ flush: true })
+            transportRef.current = transport
+            qrTransportRef.current =
+                transport.protocol === "qr" ? (transport as QrWebRtcTransport) : null
+            update({ activeProtocol: transport.protocol })
+            transportUnsubsRef.current = unsubs()
+        },
+        [closeTransport, update],
+    )
+
+    // --- Host --------------------------------------------------------------------
 
     const sendHostMsg = useCallback((msg: HostMessage, peerId?: string) => {
         transportRef.current?.send("host", encodeJson(msg), peerId)
     }, [])
 
+    /** Publishes the latest game state, along with who is connected right now */
+    const syncGameToDoc = useCallback(() => {
+        const { hostPlayerName } = viewRef.current
+        const connectedPlayers = Array.from(
+            new Set([
+                ...(hostPlayerName ? [hostPlayerName] : []),
+                ...rosterRef.current.playerNames(),
+            ]),
+        ).sort()
+        update({ connectedPlayers })
+
+        if (ydocRef.current && latestGameRef.current) {
+            writeGameStateToYDoc(
+                ydocRef.current,
+                latestGameRef.current,
+                hostPlayerName,
+                connectedPlayers,
+            )
+        }
+    }, [update])
+
+    const sendSecretToPeer = useCallback(
+        (peerId: string, playerName: string) => {
+            const round = latestRoundRef.current
+            if (!round) return
+
+            const secret = getPlayerSecret(round.roundState, round.roundId, playerName)
+            const serialized = JSON.stringify(secret)
+            if (lastSentSecretRef.current.get(peerId) === serialized) return
+
+            lastSentSecretRef.current.set(peerId, serialized)
+            sendHostMsg({ type: "SECRET", secret }, peerId)
+        },
+        [sendHostMsg],
+    )
+
     const handleHostIntent = useCallback(
         (intent: ClientIntent, peerId: string) => {
-            const gameState = latestHostGameStateRef.current
-            const roundInfo = latestHostRoundRef.current
+            const game = latestGameRef.current
             const gameDispatch = hostGameDispatchRef.current
-            const roundDispatch = hostRoundDispatchRef.current
+            if (!game || !gameDispatch) return
 
-            if (!gameState || !gameDispatch) return
+            const roster = rosterRef.current
+
+            if (intent.type === "HELLO" || intent.type === "JOIN") {
+                const { playerName, token } = intent
+                const reject = (reason: string) =>
+                    sendHostMsg({ type: "JOIN_ACK", ok: false, reason }, peerId)
+
+                if (!playerName) {
+                    reject("Please enter a name.")
+                    return
+                }
+
+                const existing = game.players.find(p => p.name === playerName)
+                // The player may have just joined, without being in `game` yet
+                const isKnown = existing || roster.playerNames().includes(playerName)
+                if (intent.type === "HELLO" && !isKnown) {
+                    reject("You are no longer in this game.")
+                    return
+                }
+
+                if (
+                    playerName === viewRef.current.hostPlayerName ||
+                    !roster.claim(peerId, playerName, token)
+                ) {
+                    reject(`${playerName} is already playing.`)
+                    return
+                }
+
+                if (intent.type === "JOIN") {
+                    const { photo } = intent
+                    if (!isKnown) {
+                        gameDispatch({
+                            type: "ADD_PLAYER",
+                            player: {
+                                name: playerName,
+                                score: 0,
+                                ...(photo ? { photo } : {}),
+                            },
+                        })
+                    } else if (photo && existing && !existing.photo) {
+                        gameDispatch({ type: "SET_PLAYER_PHOTO", playerName, photo })
+                    }
+                }
+
+                sendHostMsg({ type: "JOIN_ACK", ok: true, playerName }, peerId)
+                syncGameToDoc()
+                lastSentSecretRef.current.delete(peerId)
+                sendSecretToPeer(peerId, playerName)
+                return
+            }
+
+            // A phone only ever acts for the player it joined as
+            const playerName = roster.playerOf(peerId)
+            if (!playerName) return
+
+            if (intent.type === "SET_PLAYER_PHOTO") {
+                gameDispatch({ ...intent, playerName })
+                return
+            }
+            if (intent.type === "SET_PLAYER_LANGUAGE") {
+                gameDispatch({ ...intent, playerName })
+                return
+            }
+
+            const roundState = latestRoundRef.current?.roundState
+            const roundDispatch = hostRoundDispatchRef.current
+            if (!roundState || !roundDispatch) return
 
             switch (intent.type) {
-                case "HELLO": {
-                    const knownName =
-                        tokenToPlayerRef.current.get(intent.token) ?? intent.playerName
-                    if (!knownName) return
-                    const exists = gameState.players.some(p => p.name === knownName)
-                    if (!exists || knownName === hostPlayerNameRef.current) return
-
-                    const occupiedByOther = Array.from(
-                        peerToPlayerRef.current.entries(),
-                    ).some(([pid, name]) => name === knownName && pid !== peerId)
-                    if (occupiedByOther) return
-
-                    peerToPlayerRef.current.set(peerId, knownName)
-                    tokenToPlayerRef.current.set(intent.token, knownName)
-                    lastSentSecretRef.current.delete(peerId)
-                    sendHostMsg(
-                        { type: "JOIN_ACK", ok: true, playerName: knownName },
-                        peerId,
-                    )
-                    syncConnectedPlayersToDoc()
-                    sendSecretToPeer(peerId, knownName)
-                    return
-                }
-
-                case "JOIN": {
-                    const trimmed = intent.playerName.trim().slice(0, 24)
-                    if (!trimmed) {
-                        sendHostMsg(
-                            {
-                                type: "JOIN_ACK",
-                                ok: false,
-                                reason: "Please enter a name.",
-                            },
-                            peerId,
-                        )
-                        return
-                    }
-
-                    const existing = gameState.players.find(p => p.name === trimmed)
-                    if (existing) {
-                        const isHost = trimmed === hostPlayerNameRef.current
-                        const occupiedByOther = Array.from(
-                            peerToPlayerRef.current.entries(),
-                        ).some(([pid, name]) => name === trimmed && pid !== peerId)
-
-                        if (isHost || occupiedByOther) {
-                            sendHostMsg(
-                                {
-                                    type: "JOIN_ACK",
-                                    ok: false,
-                                    reason: `${trimmed} is already playing.`,
-                                },
-                                peerId,
-                            )
-                            return
-                        }
-
-                        // Reclaim an offline or host-added player slot
-                        peerToPlayerRef.current.set(peerId, trimmed)
-                        tokenToPlayerRef.current.set(intent.token, trimmed)
-                        lastSentSecretRef.current.delete(peerId)
-                        if (intent.photo && !existing.photo) {
-                            gameDispatch({
-                                type: "SET_PLAYER_PHOTO",
-                                playerName: trimmed,
-                                photo: intent.photo,
-                            })
-                        }
-                        sendHostMsg(
-                            { type: "JOIN_ACK", ok: true, playerName: trimmed },
-                            peerId,
-                        )
-                        syncConnectedPlayersToDoc()
-                        sendSecretToPeer(peerId, trimmed)
-                        return
-                    }
-
-                    if (!isPlayerNameValid(trimmed, gameState.players)) {
-                        sendHostMsg(
-                            {
-                                type: "JOIN_ACK",
-                                ok: false,
-                                reason: `${trimmed} is not valid.`,
-                            },
-                            peerId,
-                        )
-                        return
-                    }
-
-                    peerToPlayerRef.current.set(peerId, trimmed)
-                    tokenToPlayerRef.current.set(intent.token, trimmed)
-                    lastSentSecretRef.current.delete(peerId)
-                    gameDispatch({
-                        type: "ADD_PLAYER",
-                        player: {
-                            name: trimmed,
-                            score: 0,
-                            ...(intent.photo ? { photo: intent.photo } : {}),
-                        },
-                    })
-                    sendHostMsg(
-                        { type: "JOIN_ACK", ok: true, playerName: trimmed },
-                        peerId,
-                    )
-                    syncConnectedPlayersToDoc()
-                    return
-                }
-
-                case "SET_PLAYER_PHOTO": {
-                    const playerName = peerToPlayerRef.current.get(peerId)
-                    if (!playerName) return
-                    gameDispatch({
-                        type: "SET_PLAYER_PHOTO",
-                        playerName,
-                        photo: intent.photo,
-                    })
-                    return
-                }
-
-                case "SET_PLAYER_LANGUAGE": {
-                    const playerName = peerToPlayerRef.current.get(peerId)
-                    if (!playerName) return
-                    gameDispatch({
-                        type: "SET_PLAYER_LANGUAGE",
-                        playerName,
-                        language: intent.language,
-                    })
-                    return
-                }
-
-                case "MARK_WORD_SEEN": {
-                    const playerName = peerToPlayerRef.current.get(peerId)
-                    if (!playerName || !roundDispatch) return
+                case "MARK_WORD_SEEN":
                     roundDispatch({ type: "MARK_WORD_SEEN", playerName })
                     return
-                }
-
-                case "CAST_VOTE": {
-                    const playerName = peerToPlayerRef.current.get(peerId)
-                    if (!playerName || !roundDispatch) return
+                case "CAST_VOTE":
+                    // Sent before the last ejection reached that phone
+                    if (intent.voteNumber !== roundState.voteNuber) return
                     roundDispatch({
                         type: "CAST_VOTE",
                         voterName: playerName,
                         targetName: intent.targetName,
                     })
                     return
-                }
-
-                case "SUBMIT_MR_WHITE_GUESS": {
-                    const playerName = peerToPlayerRef.current.get(peerId)
-                    if (!playerName || !roundDispatch || !roundInfo) return
-                    const rs = roundInfo.roundState
-                    if (rs.mrWhiteGuessing !== playerName) return
-
-                    const isCorrect = checkMrWhiteGuess(
-                        intent.guess,
-                        rs.wordPairIndex,
-                        rs.validWordIndex,
+                case "SUBMIT_MR_WHITE_GUESS":
+                    if (roundState.mrWhiteGuessing !== playerName) return
+                    roundDispatch(
+                        resolveMrWhiteGuess(intent.guess, roundState, game.players),
                     )
-                    const nextStarterName =
-                        pickStarter(rs.players, gameState.players)?.name ?? null
-
-                    if (isCorrect) {
-                        roundDispatch({ type: "MW_GUESS_CORRECT", nextStarterName })
-                    } else {
-                        roundDispatch({ type: "MW_GUESS_WRONG", nextStarterName })
-                    }
                     return
-                }
             }
         },
-        [sendHostMsg, sendSecretToPeer, syncConnectedPlayersToDoc],
+        [sendHostMsg, sendSecretToPeer, syncGameToDoc],
     )
 
     const attachHostTransport = useCallback(
-        (transport: SessionTransport, code: string) => {
-            teardownTransport()
-            transportRef.current = transport
-            qrTransportRef.current =
-                transport.protocol === "qr" ? (transport as QrWebRtcTransport) : null
-            setActiveProtocol(transport.protocol)
+        (transport: SessionTransport, roomCode: string) => {
+            rosterRef.current.clearPeers()
+            lastSentSecretRef.current.clear()
 
-            const unsubs: (() => void)[] = []
-
-            unsubs.push(
+            attachTransport(transport, () => [
                 transport.onPeerJoin(peerId => {
-                    const announce: HostMessage = {
-                        type: "HOST_ANNOUNCE",
-                        roomCode: code,
-                    }
-                    transport.send("host", encodeJson(announce), peerId)
+                    sendHostMsg({ type: "HOST_ANNOUNCE", roomCode }, peerId)
                     if (ydocRef.current) {
-                        transport.send(
-                            "yjs",
-                            Y.encodeStateAsUpdate(ydocRef.current),
-                            peerId,
-                        )
+                        const doc = Y.encodeStateAsUpdate(ydocRef.current)
+                        transport.send("yjs", doc, peerId)
                     }
                 }),
-            )
-
-            unsubs.push(
                 transport.onPeerLeave(peerId => {
                     lastSentSecretRef.current.delete(peerId)
-                    if (peerToPlayerRef.current.delete(peerId)) {
-                        syncConnectedPlayersToDoc()
+                    if (rosterRef.current.release(peerId)) {
+                        syncGameToDoc()
                     }
                 }),
-            )
-
-            unsubs.push(
                 transport.onMessage("intent", (data, peerId) => {
-                    const intent = decodeJson<ClientIntent>(data)
+                    const intent = parseClientIntent(decodeJson(data))
                     if (intent) {
                         handleHostIntent(intent, peerId)
                     }
                 }),
-            )
-
-            if (transport.onRelayError) {
-                unsubs.push(
-                    transport.onRelayError(() => {
-                        setStatusNotice(
-                            "Online signaling lost — you can switch to Offline QR in Room settings.",
-                        )
-                    }),
-                )
-            }
-
-            transportUnsubsRef.current = unsubs
+                transport.onError(statusNotice => update({ statusNotice })),
+            ])
         },
-        [handleHostIntent, syncConnectedPlayersToDoc, teardownTransport],
+        [attachTransport, handleHostIntent, sendHostMsg, syncGameToDoc, update],
     )
 
-    const attachClientTransport = useCallback(
-        (transport: SessionTransport, doc: Y.Doc) => {
-            teardownTransport()
-            transportRef.current = transport
-            qrTransportRef.current =
-                transport.protocol === "qr" ? (transport as QrWebRtcTransport) : null
-            setActiveProtocol(transport.protocol)
-
-            const unsubs: (() => void)[] = []
-
-            unsubs.push(
-                transport.onMessage("yjs", data => {
-                    try {
-                        Y.applyUpdate(doc, data, "remote")
-                    } catch (e) {
-                        console.error("Failed to apply Yjs update", e)
-                    }
-                }),
-            )
-
-            unsubs.push(
-                transport.onMessage("host", (data, peerId) => {
-                    const msg = decodeJson<HostMessage>(data)
-                    if (!msg) return
-
-                    switch (msg.type) {
-                        case "HOST_ANNOUNCE": {
-                            hostPeerIdRef.current = peerId
-                            roomCodeRef.current = msg.roomCode
-                            setRoomCode(msg.roomCode)
-                            setConnectionStatus("connected")
-                            setError(null)
-
-                            const token = getClientToken()
-                            const pending = pendingJoinRef.current
-                            if (pending) {
-                                const intent: ClientIntent = {
-                                    type: "JOIN",
-                                    token,
-                                    playerName: pending.playerName,
-                                    photo: pending.photo,
-                                }
-                                transport.send("intent", encodeJson(intent), peerId)
-                            } else if (myPlayerNameRef.current) {
-                                const intent: ClientIntent = {
-                                    type: "HELLO",
-                                    token,
-                                    playerName: myPlayerNameRef.current,
-                                }
-                                transport.send("intent", encodeJson(intent), peerId)
-                            }
-                            return
-                        }
-
-                        case "JOIN_ACK": {
-                            const pending = pendingJoinRef.current
-                            pendingJoinRef.current = null
-                            if (msg.ok) {
-                                modeRef.current = "client"
-                                setMode("client")
-                                myPlayerNameRef.current = msg.playerName
-                                setMyPlayerName(msg.playerName)
-                                saveLastUsedPlayerName(msg.playerName)
-                                setError(null)
-                                pending?.resolve?.(true)
-                            } else {
-                                setError(msg.reason)
-                                pending?.resolve?.(false)
-                            }
-                            return
-                        }
-
-                        case "SECRET": {
-                            setMySecret(msg.secret)
-                            return
-                        }
-
-                        case "ROOM_CLOSED": {
-                            pendingJoinRef.current?.resolve?.(false)
-                            pendingJoinRef.current = null
-                            teardownTransport()
-                            teardownDoc()
-                            modeRef.current = "local"
-                            roomCodeRef.current = null
-                            myPlayerNameRef.current = null
-                            hostPlayerNameRef.current = null
-                            setMode("local")
-                            setRoomCode(null)
-                            setActiveProtocol(null)
-                            setConnectionStatus("idle")
-                            setMyPlayerName(null)
-                            setHostPlayerName(null)
-                            setConnectedPlayers([])
-                            setMySecret(null)
-                            setSyncedGameState(null)
-                            setSyncedRound(null)
-                            setStatusNotice("The host ended the room.")
-                            return
-                        }
-                    }
-                }),
-            )
-
-            unsubs.push(
-                transport.onPeerLeave(peerId => {
-                    if (hostPeerIdRef.current === peerId) {
-                        hostPeerIdRef.current = null
-                        setConnectionStatus("reconnecting")
-                    }
-                }),
-            )
-
-            transportUnsubsRef.current = unsubs
-        },
-        [teardownDoc, teardownTransport],
-    )
-
-    const createDocForHost = useCallback(() => {
-        teardownDoc()
-        const doc = new Y.Doc()
-        doc.on("update", (update: Uint8Array) => {
-            transportRef.current?.send("yjs", update)
-        })
-        ydocRef.current = doc
-        return doc
-    }, [teardownDoc])
-
-    const createDocForClient = useCallback(() => {
-        teardownDoc()
-        const doc = new Y.Doc()
-        const syncFromDoc = () => {
-            const gameResult = readGameStateFromYDoc(doc, getLocalDarkModeRef.current())
-            if (gameResult) {
-                setSyncedGameState(gameResult.state)
-                hostPlayerNameRef.current = gameResult.hostPlayerName
-                setHostPlayerName(gameResult.hostPlayerName)
-                setConnectedPlayers(gameResult.connectedPlayers)
-            }
-            const roundResult = readRoundStateFromYDoc(doc)
-            if (roundResult) {
-                setSyncedRound(roundResult)
-            }
-        }
-        doc.on("update", syncFromDoc)
-        ydocRef.current = doc
-        return doc
-    }, [teardownDoc])
-
-    const connectHostTransport = useCallback(
-        async (
-            code: string,
-            pref: ProtocolPreference,
-        ): Promise<{ ok: boolean; protocol: ActiveProtocol }> => {
-            setError(null)
-            setStatusNotice(null)
-
+    /** Opens the preferred transport. "auto" falls back to QR when relays are down */
+    const openHostTransport = useCallback(
+        async (roomCode: string, pref: ProtocolPreference) => {
             if (pref === "qr") {
-                const qr = createQrWebRtcTransport()
-                attachHostTransport(qr, code)
-                setConnectionStatus("connected")
-                return { ok: true, protocol: "qr" }
+                return { transport: createQrWebRtcTransport(), notice: null }
             }
-
-            setConnectionStatus("connecting")
             try {
-                const trystero = await createTrysteroTransport(code)
-                attachHostTransport(trystero, code)
-                setConnectionStatus("connected")
-                return { ok: true, protocol: "trystero" }
-            } catch (err) {
-                if (pref === "auto" && err instanceof TrysteroUnavailableError) {
-                    const qr = createQrWebRtcTransport()
-                    attachHostTransport(qr, code)
-                    setConnectionStatus("fallback-qr")
-                    setStatusNotice(
-                        "Offline mode — Trystero unavailable, using QR pairing instead.",
-                    )
-                    return { ok: true, protocol: "qr" }
+                return {
+                    transport: await createTrysteroTransport(roomCode),
+                    notice: null,
                 }
-
-                setConnectionStatus("disconnected")
-                setError(
-                    err instanceof Error ? err.message : "Unable to start online room.",
-                )
-                return { ok: false, protocol: null }
+            } catch (err) {
+                if (pref !== "auto") throw err
+                return {
+                    // Keep the phones already paired if we were on QR before
+                    transport: qrTransportRef.current ?? createQrWebRtcTransport(),
+                    notice: "Online mode unavailable: pair phones with QR codes instead.",
+                }
             }
         },
-        [attachHostTransport],
+        [],
     )
 
     const hostRoom: SessionContextValue["hostRoom"] = useCallback(
         async (hostName, options) => {
-            const trimmed = hostName.trim().slice(0, 24)
-            if (!trimmed) {
-                setError("Please enter your name.")
-                return { ok: false, protocol: null }
+            const failed = { ok: false, protocol: null }
+            const name = cleanPlayerName(hostName)
+            if (!name) {
+                update({ error: "Please enter your name." })
+                return failed
             }
 
-            const pref = options?.protocol ?? protocolPreference
-            setProtocolPreference(pref)
-            saveLastUsedPlayerName(trimmed)
+            saveLastUsedPlayerName(name)
+            const protocolPreference =
+                options?.protocol ?? viewRef.current.protocolPreference
+            update({ protocolPreference, error: null, statusNotice: null })
 
-            const code = generateRoomCode()
-            peerToPlayerRef.current.clear()
-            tokenToPlayerRef.current.clear()
-            lastSentSecretRef.current.clear()
-
-            modeRef.current = "host"
-            roomCodeRef.current = code
-            myPlayerNameRef.current = trimmed
-            hostPlayerNameRef.current = trimmed
-
-            setMode("host")
-            setRoomCode(code)
-            setMyPlayerName(trimmed)
-            setHostPlayerName(trimmed)
-            setConnectedPlayers([trimmed])
-            setMySecret(null)
-            setSyncedGameState(null)
-            setSyncedRound(null)
-
-            createDocForHost()
-
-            const result = await connectHostTransport(code, pref)
-            if (!result.ok) {
-                teardownTransport()
-                teardownDoc()
-                modeRef.current = "local"
-                roomCodeRef.current = null
-                myPlayerNameRef.current = null
-                hostPlayerNameRef.current = null
-                setMode("local")
-                setRoomCode(null)
-                setMyPlayerName(null)
-                setHostPlayerName(null)
-                setConnectedPlayers([])
-                return result
+            const roomCode = generateRoomCode()
+            const attempt = ++attemptRef.current
+            let opened: Awaited<ReturnType<typeof openHostTransport>>
+            try {
+                opened = await openHostTransport(roomCode, protocolPreference)
+            } catch (err) {
+                if (attempt === attemptRef.current) {
+                    update({ error: errorMessage(err, "Unable to start online room.") })
+                }
+                return failed
             }
 
-            hostGameDispatchRef.current?.({
-                type: "START_HOST_ROOM",
-                hostPlayer: {
-                    name: trimmed,
-                    score: 0,
-                    ...(options?.photo ? { photo: options.photo } : {}),
-                },
+            const { transport, notice } = opened
+            if (attempt !== attemptRef.current) {
+                transport.destroy()
+                return failed
+            }
+
+            const hostPlayer: Player = {
+                name,
+                score: 0,
+                ...(options?.photo ? { photo: options.photo } : {}),
+            }
+            const doc = new Y.Doc()
+            doc.on("update", (data: Uint8Array) => {
+                transportRef.current?.send("yjs", data)
             })
+            ydocRef.current = doc
+            // Joins can arrive before React has published the new game
+            latestGameRef.current = {
+                ...initialState,
+                gameStep: GAME_STEPS.INIT,
+                players: [hostPlayer],
+            }
 
-            return result
+            update({
+                mode: "host",
+                roomCode,
+                myPlayerName: name,
+                hostPlayerName: name,
+                connectedPlayers: [name],
+                connectionStatus: "connected",
+                statusNotice: notice,
+            })
+            hostGameDispatchRef.current?.({ type: "START_HOST_ROOM", hostPlayer })
+            attachHostTransport(transport, roomCode)
+
+            return { ok: true, protocol: transport.protocol }
         },
-        [
-            connectHostTransport,
-            createDocForHost,
-            protocolPreference,
-            teardownDoc,
-            teardownTransport,
-        ],
+        [attachHostTransport, openHostTransport, update],
     )
 
     const switchHostProtocol = useCallback(
         async (pref: ProtocolPreference) => {
-            setProtocolPreference(pref)
-            if (modeRef.current !== "host" || !roomCodeRef.current) {
+            const { mode, roomCode, activeProtocol, protocolPreference } = viewRef.current
+            if (mode !== "host" || !roomCode) return
+
+            update({ protocolPreference: pref, error: null })
+            if (activeProtocol === (pref === "qr" ? "qr" : "trystero")) return
+
+            const attempt = ++attemptRef.current
+            let opened: Awaited<ReturnType<typeof openHostTransport>>
+            try {
+                opened = await openHostTransport(roomCode, pref)
+            } catch (err) {
+                // The current transport is untouched: phones stay connected
+                if (attempt === attemptRef.current) {
+                    update({
+                        protocolPreference,
+                        error: errorMessage(err, "Could not switch protocol."),
+                    })
+                }
                 return
             }
-            peerToPlayerRef.current.clear()
-            lastSentSecretRef.current.clear()
-            syncConnectedPlayersToDoc()
-            await connectHostTransport(roomCodeRef.current, pref)
+
+            const { transport, notice } = opened
+            if (attempt !== attemptRef.current) {
+                if (transport !== transportRef.current) transport.destroy()
+                return
+            }
+            update({ statusNotice: notice })
+            if (transport === transportRef.current) return
+
+            sendHostMsg({
+                type: "ROOM_CLOSED",
+                reason: "The host switched to another connection mode. Join the room again.",
+            })
+            attachHostTransport(transport, roomCode)
+            syncGameToDoc()
         },
-        [connectHostTransport, syncConnectedPlayersToDoc],
+        [attachHostTransport, openHostTransport, sendHostMsg, syncGameToDoc, update],
     )
 
     const createQrOffer = useCallback(async () => {
-        if (!roomCodeRef.current) {
-            throw new Error("No active room.")
+        const { roomCode } = viewRef.current
+        if (!roomCode || !qrTransportRef.current) {
+            throw new Error("Offline QR mode is not active.")
         }
-        if (!qrTransportRef.current) {
-            // Seamlessly switch/enable QR transport if needed
-            await switchHostProtocol("qr")
-        }
-        const qr = qrTransportRef.current
-        if (!qr) {
-            throw new Error("Offline QR transport is not active.")
-        }
-        return qr.createOffer(roomCodeRef.current)
-    }, [switchHostProtocol])
+        return qrTransportRef.current.createOffer(roomCode)
+    }, [])
 
     const acceptQrAnswer = useCallback(async (pairingId: string, answerCode: string) => {
-        const qr = qrTransportRef.current
-        if (!qr) {
-            throw new Error("Offline QR transport is not active.")
+        if (!qrTransportRef.current) {
+            throw new Error("Offline QR mode is not active.")
         }
-        await qr.acceptAnswer(pairingId, answerCode)
+        await qrTransportRef.current.acceptAnswer(pairingId, answerCode)
     }, [])
 
     const cancelQrPairing = useCallback((pairingId: string) => {
         qrTransportRef.current?.cancelPairing(pairingId)
     }, [])
 
+    // --- Client ------------------------------------------------------------------
+
+    const sendToHost = useCallback((intent: ClientIntent) => {
+        if (!hostPeerIdRef.current) return
+        transportRef.current?.send("intent", encodeJson(intent), hostPeerIdRef.current)
+    }, [])
+
+    /** Takes our seat back after a reconnection */
+    const sendHello = useCallback(() => {
+        const { mode, myPlayerName } = viewRef.current
+        if (mode !== "client" || !myPlayerName) return
+        sendToHost({ type: "HELLO", token: getClientToken(), playerName: myPlayerName })
+    }, [sendToHost])
+
+    const handleHostMessage = useCallback(
+        (msg: HostMessage, peerId: string) => {
+            // Everyone in an online room is connected to each other: only listen to the
+            // first phone that announced itself as the host
+            if (hostPeerIdRef.current && hostPeerIdRef.current !== peerId) return
+
+            if (msg.type === "HOST_ANNOUNCE") {
+                hostPeerIdRef.current = peerId
+                update({
+                    roomCode: msg.roomCode,
+                    connectionStatus: "connected",
+                    error: null,
+                })
+                const pending = pendingJoinRef.current
+                if (pending) {
+                    sendToHost({
+                        type: "JOIN",
+                        token: getClientToken(),
+                        playerName: pending.playerName,
+                        photo: pending.photo,
+                    })
+                } else {
+                    sendHello()
+                }
+                return
+            }
+
+            if (!hostPeerIdRef.current) return
+
+            switch (msg.type) {
+                case "JOIN_ACK": {
+                    if (!msg.ok) {
+                        // Either shown in the join dialog, or on the home screen when
+                        // the host refused to give us our seat back
+                        resetSession(
+                            pendingJoinRef.current
+                                ? { error: msg.reason }
+                                : { statusNotice: msg.reason },
+                        )
+                        return
+                    }
+                    const pending = pendingJoinRef.current
+                    pendingJoinRef.current = null
+                    saveLastUsedPlayerName(msg.playerName)
+                    update({ mode: "client", myPlayerName: msg.playerName, error: null })
+                    pending?.settle(true)
+                    return
+                }
+                case "SECRET":
+                    update({ mySecret: msg.secret })
+                    return
+                case "ROOM_CLOSED":
+                    resetSession(
+                        pendingJoinRef.current
+                            ? { error: msg.reason }
+                            : { statusNotice: msg.reason },
+                    )
+                    return
+            }
+        },
+        [resetSession, sendHello, sendToHost, update],
+    )
+
+    const attachClientTransport = useCallback(
+        (transport: SessionTransport) => {
+            ydocRef.current?.destroy()
+            const doc = new Y.Doc()
+            ydocRef.current = doc
+            doc.on("update", () => {
+                const game = readGameStateFromYDoc(doc, getLocalDarkModeRef.current())
+                const round = readRoundStateFromYDoc(doc)
+                update({
+                    ...(game && {
+                        syncedGameState: game.state,
+                        hostPlayerName: game.hostPlayerName,
+                        connectedPlayers: game.connectedPlayers,
+                    }),
+                    ...(round && { syncedRound: round }),
+                })
+            })
+
+            attachTransport(transport, () => [
+                transport.onMessage("yjs", (data, peerId) => {
+                    if (hostPeerIdRef.current && hostPeerIdRef.current !== peerId) return
+                    try {
+                        Y.applyUpdate(doc, data, "remote")
+                    } catch (e) {
+                        console.error("Failed to apply Yjs update", e)
+                    }
+                }),
+                transport.onMessage("host", (data, peerId) => {
+                    const msg = decodeJson<HostMessage>(data)
+                    if (msg) {
+                        handleHostMessage(msg, peerId)
+                    }
+                }),
+                transport.onPeerLeave(peerId => {
+                    if (hostPeerIdRef.current !== peerId) return
+                    hostPeerIdRef.current = null
+                    if (transport.protocol === "trystero") {
+                        update({ connectionStatus: "reconnecting" })
+                        return
+                    }
+                    // Nothing can reconnect two phones without a signaling server
+                    update({
+                        connectionStatus: "disconnected",
+                        statusNotice:
+                            "Connection to the host lost. Leave the room, then pair again with a new QR code.",
+                    })
+                }),
+                transport.onError(error => {
+                    // Once in the room, other phones failing to connect is not our concern
+                    if (pendingJoinRef.current && !hostPeerIdRef.current) {
+                        update({ error })
+                    }
+                }),
+            ])
+        },
+        [attachTransport, handleHostMessage, update],
+    )
+
     const joinOnlineRoom: SessionContextValue["joinOnlineRoom"] = useCallback(
         async (rawCode, rawName, options) => {
-            const code = normalizeRoomCode(rawCode)
-            const trimmedName = rawName.trim().slice(0, 24)
-            if (code.length < 4) {
-                setError("Enter the 4-letter room code.")
+            const roomCode = normalizeRoomCode(rawCode)
+            const playerName = cleanPlayerName(rawName)
+            if (roomCode.length < 4) {
+                update({ error: "Enter the 4-letter room code." })
                 return false
             }
-            if (!trimmedName) {
-                setError("Please enter your name.")
+            if (!playerName) {
+                update({ error: "Please enter your name." })
                 return false
             }
 
-            saveLastUsedPlayerName(trimmedName)
-            setError(null)
-            setStatusNotice(null)
-            setConnectionStatus("connecting")
+            saveLastUsedPlayerName(playerName)
+            resetSession({ connectionStatus: "connecting" })
+            const attempt = attemptRef.current
 
-            const doc = createDocForClient()
             let transport: SessionTransport
             try {
-                transport = await createTrysteroTransport(code)
+                transport = await createTrysteroTransport(roomCode)
             } catch (err) {
-                teardownDoc()
-                setConnectionStatus("disconnected")
-                setError(
-                    err instanceof Error
-                        ? err.message
-                        : "Could not reach online room. Try Offline QR mode instead.",
-                )
+                if (attempt === attemptRef.current) {
+                    resetSession({
+                        error: errorMessage(err, "Could not reach the online room."),
+                    })
+                }
+                return false
+            }
+            if (attempt !== attemptRef.current) {
+                transport.destroy()
                 return false
             }
 
-            // Keep mode as "local" until JOIN_ACK { ok: true } arrives so JoinDialog
-            // stays mounted while connecting and displays any error clearly instead
-            // of bouncing the user back to the home page.
-            roomCodeRef.current = code
-            setRoomCode(code)
-            setMyPlayerName(null)
-            setMySecret(null)
-            setSyncedGameState(null)
-            setSyncedRound(null)
-
-            return await new Promise<boolean>(resolve => {
+            // The mode stays "local" until the host accepts us, so that JoinDialog stays
+            // mounted while connecting and can show what went wrong.
+            return new Promise<boolean>(resolve => {
                 const timer = window.setTimeout(() => {
-                    if (pendingJoinRef.current) {
-                        pendingJoinRef.current = null
-                        setError(
-                            `Room ${code} did not respond. Make sure the host's screen is awake, or try Offline QR mode.`,
-                        )
-                        setConnectionStatus("disconnected")
-                        teardownTransport()
-                        teardownDoc()
-                        modeRef.current = "local"
-                        roomCodeRef.current = null
-                        setMode("local")
-                        setRoomCode(null)
-                        setActiveProtocol(null)
-                        resolve(false)
-                    }
-                }, 20_000)
+                    resetSession({
+                        error: `Room ${roomCode} did not respond. Make sure the host's screen is awake, or try Offline QR mode.`,
+                    })
+                }, JOIN_TIMEOUT_MS)
 
                 pendingJoinRef.current = {
-                    playerName: trimmedName,
+                    playerName,
                     photo: options?.photo,
-                    resolve: ok => {
+                    settle: ok => {
                         window.clearTimeout(timer)
-                        if (!ok) {
-                            teardownTransport()
-                            teardownDoc()
-                            modeRef.current = "local"
-                            roomCodeRef.current = null
-                            setMode("local")
-                            setRoomCode(null)
-                            setActiveProtocol(null)
-                            setConnectionStatus("idle")
-                        }
                         resolve(ok)
                     },
                 }
-
-                attachClientTransport(transport, doc)
-
-                if (transport.onRelayError) {
-                    transportUnsubsRef.current.push(
-                        transport.onRelayError(reason => {
-                            if (pendingJoinRef.current) {
-                                setError(reason)
-                            }
-                        }),
-                    )
-                }
+                update({ roomCode })
+                attachClientTransport(transport)
             })
         },
-        [attachClientTransport, createDocForClient, teardownDoc, teardownTransport],
+        [attachClientTransport, resetSession, update],
     )
 
     const acceptQrOffer: SessionContextValue["acceptQrOffer"] = useCallback(
         async (offerCode, rawName, options) => {
-            const trimmedName = rawName.trim().slice(0, 24)
-            if (!trimmedName) {
+            const playerName = cleanPlayerName(rawName)
+            if (!playerName) {
                 throw new Error("Please enter your name first.")
             }
 
-            saveLastUsedPlayerName(trimmedName)
-            setError(null)
-            setStatusNotice(null)
-            setConnectionStatus("connecting")
+            saveLastUsedPlayerName(playerName)
+            resetSession({ connectionStatus: "connecting" })
+            const attempt = attemptRef.current
 
-            const doc = createDocForClient()
+            // The host answers once it has scanned our QR code. There is no timeout as
+            // that depends on people, but the join dialog can cancel.
+            pendingJoinRef.current = {
+                playerName,
+                photo: options?.photo,
+                settle: () => {},
+            }
             const qr = createQrWebRtcTransport()
-            attachClientTransport(qr, doc)
+            attachClientTransport(qr)
 
             try {
-                const { roomCode: parsedCode, answerCode } =
-                    await qr.acceptOffer(offerCode)
-
-                // Keep mode as "local" until the host scans our answer QR and
-                // sends JOIN_ACK, so JoinDialog stays mounted showing the answer QR.
-                roomCodeRef.current = parsedCode
-                setRoomCode(parsedCode)
-                setMyPlayerName(null)
-                setMySecret(null)
-                setSyncedGameState(null)
-                setSyncedRound(null)
-
-                pendingJoinRef.current = {
-                    playerName: trimmedName,
-                    photo: options?.photo,
+                const answer = await qr.acceptOffer(offerCode)
+                if (attempt === attemptRef.current) {
+                    update({ roomCode: answer.roomCode })
                 }
-
-                return { roomCode: parsedCode, answerCode }
+                return answer
             } catch (err) {
-                teardownTransport()
-                teardownDoc()
-                setConnectionStatus("idle")
+                if (attempt === attemptRef.current) {
+                    resetSession()
+                }
                 throw err
             }
         },
-        [attachClientTransport, createDocForClient, teardownDoc, teardownTransport],
+        [attachClientTransport, resetSession, update],
     )
 
-    const leaveRoom = useCallback(
-        (options?: { silent?: boolean }) => {
-            if (modeRef.current === "host" && !options?.silent) {
-                sendHostMsg({ type: "ROOM_CLOSED" })
+    const leaveRoom = useCallback(() => {
+        if (viewRef.current.mode === "host") {
+            sendHostMsg({ type: "ROOM_CLOSED", reason: "The host ended the room." })
+        }
+        resetSession()
+    }, [resetSession, sendHostMsg])
+
+    const sendIntent = useCallback(
+        (intent: ClientIntent) => {
+            if (viewRef.current.mode === "client") {
+                sendToHost(intent)
             }
-            pendingJoinRef.current?.resolve?.(false)
-            pendingJoinRef.current = null
-            peerToPlayerRef.current.clear()
-            tokenToPlayerRef.current.clear()
-            lastSentSecretRef.current.clear()
-            teardownTransport()
-            teardownDoc()
-
-            modeRef.current = "local"
-            roomCodeRef.current = null
-            myPlayerNameRef.current = null
-            hostPlayerNameRef.current = null
-
-            setMode("local")
-            setRoomCode(null)
-            setActiveProtocol(null)
-            setConnectionStatus("idle")
-            setStatusNotice(null)
-            setError(null)
-            setMyPlayerName(null)
-            setHostPlayerName(null)
-            setConnectedPlayers([])
-            setMySecret(null)
-            setSyncedGameState(null)
-            setSyncedRound(null)
         },
-        [sendHostMsg, teardownDoc, teardownTransport],
+        [sendToHost],
     )
 
-    const sendIntent = useCallback((intent: ClientIntent) => {
-        if (modeRef.current !== "client") return
-        const transport = transportRef.current
-        const hostPeerId = hostPeerIdRef.current
-        if (!transport || !hostPeerId) return
-        transport.send("intent", encodeJson(intent), hostPeerId)
-    }, [])
+    // --- Store bridge ------------------------------------------------------------
 
     const registerGameBridge = useCallback(
         (dispatch: Dispatch<Actions>, getDarkMode: () => boolean) => {
@@ -1065,89 +856,67 @@ export const SessionProvider: React.FC<PropsWithChildren> = ({ children }) => {
 
     const publishGameState = useCallback(
         (state: State) => {
-            latestHostGameStateRef.current = state
-            if (modeRef.current !== "host" || !ydocRef.current) return
+            if (viewRef.current.mode !== "host") return
 
-            // Drop peer mappings for players removed by the host
-            const validNames = new Set(state.players.map(p => p.name))
-            for (const [peerId, playerName] of Array.from(
-                peerToPlayerRef.current.entries(),
-            )) {
-                if (!validNames.has(playerName)) {
-                    peerToPlayerRef.current.delete(peerId)
+            // Compare with the previous state rather than with the roster: a phone that
+            // has just joined is in the roster before being in the state
+            const names = new Set(state.players.map(p => p.name))
+            for (const { name } of latestGameRef.current?.players ?? []) {
+                if (names.has(name)) continue
+                for (const peerId of rosterRef.current.removePlayer(name)) {
                     lastSentSecretRef.current.delete(peerId)
+                    sendHostMsg(
+                        {
+                            type: "ROOM_CLOSED",
+                            reason: "The host removed you from the game.",
+                        },
+                        peerId,
+                    )
                 }
             }
 
-            const connected = computeHostConnectedPlayers()
-            setConnectedPlayers(connected)
-            writeGameStateToYDoc(
-                ydocRef.current,
-                state,
-                hostPlayerNameRef.current,
-                connected,
-            )
+            latestGameRef.current = state
+            syncGameToDoc()
         },
-        [computeHostConnectedPlayers],
+        [sendHostMsg, syncGameToDoc],
     )
 
     const publishRoundState = useCallback(
         (roundState: RoundState, roundId: number) => {
-            latestHostRoundRef.current = { roundId, roundState }
-            if (modeRef.current !== "host" || !ydocRef.current) return
+            if (viewRef.current.mode !== "host" || !ydocRef.current) return
 
+            latestRoundRef.current = { roundId, roundState }
             writeRoundStateToYDoc(ydocRef.current, roundState, roundId)
-            broadcastAllSecrets()
+            for (const [peerId, playerName] of rosterRef.current.entries()) {
+                sendSecretToPeer(peerId, playerName)
+            }
         },
-        [broadcastAllSecrets],
+        [sendSecretToPeer],
     )
 
-    // Re-send HELLO when a child phone wakes up from screen lock
+    // Phones drop messages while their screen is locked: check in again on wake up
     useEffect(() => {
-        if (typeof document === "undefined") return
         const onVisible = () => {
-            if (document.visibilityState !== "visible") return
-            if (modeRef.current !== "client") return
-            if (!myPlayerNameRef.current || !hostPeerIdRef.current) return
-            transportRef.current?.send(
-                "intent",
-                encodeJson({
-                    type: "HELLO",
-                    token: getClientToken(),
-                    playerName: myPlayerNameRef.current,
-                } satisfies ClientIntent),
-                hostPeerIdRef.current,
-            )
+            if (document.visibilityState === "visible") sendHello()
         }
         document.addEventListener("visibilitychange", onVisible)
         return () => document.removeEventListener("visibilitychange", onVisible)
-    }, [])
+    }, [sendHello])
 
-    // Clean up on unmount
-    useEffect(() => {
-        return () => {
-            teardownTransport()
-            teardownDoc()
-        }
-    }, [teardownDoc, teardownTransport])
+    useEffect(
+        () => () => {
+            attemptRef.current++
+            closeTransport()
+            ydocRef.current?.destroy()
+        },
+        [closeTransport],
+    )
 
     const value = useMemo<SessionContextValue>(
         () => ({
-            mode,
-            isController: mode !== "client",
-            isOnline: mode !== "local",
-            roomCode,
-            protocolPreference,
-            activeProtocol,
-            connectionStatus,
-            statusNotice,
-            error,
-            myPlayerName,
-            hostPlayerName,
-            connectedPlayers,
-            mySecret,
-            syncedGameState,
-            syncedRound,
+            ...view,
+            isController: view.mode !== "client",
+            isOnline: view.mode !== "local",
             setProtocolPreference,
             clearNotice,
             clearError,
@@ -1166,19 +935,8 @@ export const SessionProvider: React.FC<PropsWithChildren> = ({ children }) => {
             publishRoundState,
         }),
         [
-            mode,
-            roomCode,
-            protocolPreference,
-            activeProtocol,
-            connectionStatus,
-            statusNotice,
-            error,
-            myPlayerName,
-            hostPlayerName,
-            connectedPlayers,
-            mySecret,
-            syncedGameState,
-            syncedRound,
+            view,
+            setProtocolPreference,
             clearNotice,
             clearError,
             hostRoom,

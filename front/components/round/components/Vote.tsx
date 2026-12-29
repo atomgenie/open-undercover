@@ -1,16 +1,17 @@
 import { useStoreDispatch, useStoreState } from "helpers/redux"
 import { useRoundDispatcher, useRoundState } from "helpers/redux/round"
 import { useSession } from "helpers/session"
-import { Language, WORDS } from "helpers/words"
+import { Language } from "helpers/words"
 import { useEffect, useMemo, useState } from "react"
 import { getRoleColor, getRoleLabel, VotePlayer } from "./VotePlayer"
 import { MrWhiteGuess } from "./MrWhiteGuess"
 import { RevealDialog } from "./RevealDialog"
+import { EjectPicker } from "./EjectPicker"
+import { usePlayerSecret } from "../usePlayerSecret"
 import { getVoteTally, pickStarter } from "helpers/undercover"
 import confetti from "canvas-confetti"
 import { FiArrowRight, FiCheck, FiClock, FiEye, FiUsers, FiX } from "react-icons/fi"
 import { BottomBar } from "components/ui/BottomBar"
-import { Avatar } from "components/ui/Avatar"
 
 export const Vote: React.FC = () => {
     const { players } = useStoreState()
@@ -137,33 +138,7 @@ export const Vote: React.FC = () => {
         ? players.find(p => p.name === myPlayerName)
         : undefined
     const myLanguage: Language = myGlobalPlayer?.language ?? "fr"
-    const myPeekInfo = useMemo(() => {
-        if (!isMultiPhone || !myPlayerName) return null
-        if (session.mode === "client") {
-            if (!session.mySecret) return null
-            return {
-                isMrWhite: session.mySecret.isMrWhite,
-                word: session.mySecret.words?.[myLanguage] ?? "",
-            }
-        }
-        if (!myRoundPlayer) return null
-        if (myRoundPlayer.isMrWhite) return { isMrWhite: true, word: "" }
-        const pair = WORDS[roundState.wordPairIndex]
-        if (!pair) return null
-        const idx = myRoundPlayer.isUndercover
-            ? 1 - roundState.validWordIndex
-            : roundState.validWordIndex
-        return { isMrWhite: false, word: pair[myLanguage][idx] }
-    }, [
-        isMultiPhone,
-        myPlayerName,
-        session.mode,
-        session.mySecret,
-        myLanguage,
-        myRoundPlayer,
-        roundState.wordPairIndex,
-        roundState.validWordIndex,
-    ])
+    const mySecret = usePlayerSecret(isMultiPhone ? myPlayerName : null)
 
     const outcome = mrWhiteWin
         ? { title: "Mr. White guessed it!", emoji: "👻", color: "bg-pop-yellow" }
@@ -226,7 +201,7 @@ export const Vote: React.FC = () => {
                     </RevealDialog>
                 )}
 
-            {peekWordOpen && myPeekInfo && (
+            {peekWordOpen && mySecret && (
                 <div
                     className="fixed inset-0 z-40 bg-ink/60 flex items-center justify-center p-6 animate-fade-in"
                     onClick={() => setPeekWordOpen(false)}
@@ -236,10 +211,10 @@ export const Vote: React.FC = () => {
                 >
                     <div className="pop-card bg-pop-yellow text-ink w-full max-w-xs p-6 flex flex-col items-center gap-3 text-center animate-pop-in">
                         <span className="text-xs font-extrabold uppercase tracking-widest">
-                            {myPeekInfo.isMrWhite ? "Your role" : "Your secret word"}
+                            {mySecret.isMrWhite ? "Your role" : "Your secret word"}
                         </span>
                         <span className="bg-surface text-fg pop-border pop-shadow rounded-2xl px-5 py-2 text-3xl font-extrabold tracking-tight break-words max-w-full">
-                            {myPeekInfo.isMrWhite ? "Mr. White" : myPeekInfo.word}
+                            {mySecret.words?.[myLanguage] ?? "Mr. White"}
                         </span>
                         <span className="text-xs font-bold opacity-75 mt-1">
                             Tap anywhere to hide
@@ -248,75 +223,13 @@ export const Vote: React.FC = () => {
                 </div>
             )}
 
-            {ejectPickerOpen && session.isController && (
-                <div
-                    className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-ink/50 animate-fade-in sm:p-4"
-                    onClick={() => setEjectPickerOpen(false)}
-                >
-                    <div
-                        role="dialog"
-                        aria-modal="true"
-                        aria-labelledby="eject-picker-title"
-                        className="w-full sm:max-w-md max-h-[80dvh] flex flex-col bg-paper text-fg border-ink border-t-[2.5px] sm:border-[2.5px] rounded-t-3xl sm:rounded-3xl sm:pop-shadow animate-slide-in-up sm:animate-pop-in"
-                        onClick={e => e.stopPropagation()}
-                    >
-                        <div className="flex items-center gap-3 px-4 pt-4 pb-2">
-                            <h2
-                                id="eject-picker-title"
-                                className="text-2xl font-extrabold tracking-tight flex-grow"
-                            >
-                                Who gets ejected?
-                            </h2>
-                            <button
-                                type="button"
-                                className="pop-border pop-shadow-sm pop-press h-10 w-10 flex items-center justify-center rounded-xl bg-surface text-xl"
-                                onClick={() => setEjectPickerOpen(false)}
-                                aria-label="Close"
-                            >
-                                <FiX />
-                            </button>
-                        </div>
-                        <div className="flex-grow overflow-y-auto px-4 pt-1 pb-[max(1rem,env(safe-area-inset-bottom))] flex flex-col gap-2">
-                            {tally.leaders.length > 1 && (
-                                <p className="text-xs font-bold text-muted">
-                                    It&apos;s a tie ({tally.topVotes} votes each). Tap who
-                                    the group decides to eject.
-                                </p>
-                            )}
-                            {alivePlayers
-                                .slice()
-                                .sort(
-                                    (a, b) =>
-                                        (tally.byTarget[b.name]?.length ?? 0) -
-                                        (tally.byTarget[a.name]?.length ?? 0),
-                                )
-                                .map(player => {
-                                    const count = tally.byTarget[player.name]?.length ?? 0
-                                    const isLeader = tally.leaders.includes(player.name)
-                                    return (
-                                        <button
-                                            key={player.name}
-                                            type="button"
-                                            onClick={() => ejectPlayer(player.name)}
-                                            className={`pop-border pop-press rounded-2xl p-2.5 flex items-center gap-3 text-left ${
-                                                isLeader
-                                                    ? "bg-pop-yellow text-ink"
-                                                    : "bg-surface text-fg"
-                                            }`}
-                                        >
-                                            <Avatar name={player.name} size="sm" />
-                                            <span className="font-extrabold flex-grow truncate">
-                                                {player.name}
-                                            </span>
-                                            <span className="text-xs font-extrabold tabular-nums px-2 py-0.5 rounded-full bg-surface text-fg border border-ink">
-                                                {count} vote{count === 1 ? "" : "s"}
-                                            </span>
-                                        </button>
-                                    )
-                                })}
-                        </div>
-                    </div>
-                </div>
+            {ejectPickerOpen && session.isController && !isOver && !isGuessing && (
+                <EjectPicker
+                    players={alivePlayers}
+                    tally={tally}
+                    onPick={ejectPlayer}
+                    onClose={() => setEjectPickerOpen(false)}
+                />
             )}
 
             <div className="flex-grow overflow-y-auto">
@@ -325,7 +238,7 @@ export const Vote: React.FC = () => {
                         <h1 className="text-4xl font-extrabold tracking-tighter leading-none flex-grow">
                             Vote!
                         </h1>
-                        {isMultiPhone && myPeekInfo && !isOver && (
+                        {isMultiPhone && mySecret && !isOver && (
                             <button
                                 type="button"
                                 onClick={() => setPeekWordOpen(true)}
@@ -506,11 +419,13 @@ export const Vote: React.FC = () => {
                     </div>
                 ) : (
                     <div className="pop-border w-full h-14 px-4 rounded-2xl bg-surface text-fg flex items-center justify-center text-sm font-extrabold text-center">
-                        {!myRoundPlayer?.alive
-                            ? "You were eliminated · watching the vote"
-                            : myVote
-                              ? `You voted for ${myVote} · waiting for others`
-                              : "Tap a player above to cast your vote"}
+                        {!myRoundPlayer
+                            ? "You will join in the next round · watching the vote"
+                            : !myRoundPlayer.alive
+                              ? "You were eliminated · watching the vote"
+                              : myVote
+                                ? `You voted for ${myVote} · waiting for others`
+                                : "Tap a player above to cast your vote"}
                     </div>
                 )}
             </BottomBar>

@@ -1,4 +1,5 @@
 export * from "./types"
 export * from "./codec"
+export * from "./identity"
 export * from "./sync"
 export * from "./SessionProvider"

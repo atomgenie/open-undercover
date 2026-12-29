@@ -1,4 +1,4 @@
-import { Language, LANGUAGE_LABELS } from "helpers/words"
+import { Language, LANGUAGE_LABELS, LANGUAGES } from "helpers/words"
 import { Player } from "types/player"
 import { PlayerPhotoButton } from "components/player-photo/PlayerPhotoButton"
 import { Avatar } from "components/ui/Avatar"
@@ -140,7 +140,7 @@ export const WordCard: React.FC<props> = ({
                                 aria-label="Word language"
                                 onClick={e => e.stopPropagation()}
                             >
-                                {(["fr", "en", "es"] as Language[]).map(lang => (
+                                {LANGUAGES.map(lang => (
                                     <button
                                         key={lang}
                                         className={`h-9 min-w-12 px-3 rounded-full border-2 border-ink text-sm font-extrabold pop-press ${
