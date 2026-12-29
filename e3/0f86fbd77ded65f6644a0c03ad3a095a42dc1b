@@ -1,0 +1,33 @@
+front/helpers/redux/round/actions.ts
+  s_c4a0c988af989b::t_414f1f252c93bd 2,11-21,44-60,64-65,82,87-97,101,106-108,115-116
+front/helpers/redux/store.tsx
+  s_c4a0c988af989b::t_3fd62534436d62 6,9,16,37,53,67-73,196-197,199-204,213,228-231,233,242-291,294
+front/helpers/session/codec.test.ts
+  s_c4a0c988af989b::t_db8c35d4ac7d3d 1-86
+front/helpers/session/qrWebRtcTransport.ts
+  s_c4a0c988af989b::t_398ce2fe48b1b8 1-309
+front/helpers/session/trysteroTransport.ts
+  s_c4a0c988af989b::t_7e34202377b04f 1-120
+front/helpers/undercover/round.test.ts
+  s_c4a0c988af989b::t_c5b548f084ca0b 1-105
+front/helpers/undercover/round.ts
+  s_c4a0c988af989b::t_3e1345809ad615 1-149
+front/pages/_app.tsx
+  s_c4a0c988af989b::t_5136da8ff12f27 6,30-37,39-41
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e30f86fbd77ded65f6644a0c03ad3a095a42dc1b",
+  "prompts": {},
+  "sessions": {
+    "s_c4a0c988af989b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "f7e7e61d-1dfe-4554-8463-231d39c49624",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Thanh Tam-Tanguy TRAN <tam-tanguy.tran@frontapp.com>"
+    }
+  }
+}
