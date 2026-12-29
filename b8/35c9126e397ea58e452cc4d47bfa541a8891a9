@@ -1,0 +1,20 @@
+front/components/session/JoinDialog.tsx
+  h_74473cf3ced487 1,52,55-65,67,90,93,398,400-414
+front/helpers/session/SessionProvider.tsx
+  h_74473cf3ced487 893-895,908,920,942-951
+front/helpers/session/trysteroTransport.ts
+  h_74473cf3ced487 4-9,44-51,70-78
+front/pages/index.tsx
+  h_74473cf3ced487 2,12,19-24,26-40,82
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b835c9126e397ea58e452cc4d47bfa541a8891a9",
+  "prompts": {},
+  "humans": {
+    "h_74473cf3ced487": {
+      "author": "Thanh Tam-Tanguy TRAN <tam-tanguy.tran@frontapp.com>"
+    }
+  }
+}
