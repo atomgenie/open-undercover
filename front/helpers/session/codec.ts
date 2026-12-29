@@ -189,6 +189,19 @@ const fromBase64Url = (str: string): Uint8Array => {
     return bytes
 }
 
+const pipeThroughStream = async (
+    bytes: Uint8Array,
+    transform: CompressionStream | DecompressionStream,
+): Promise<Uint8Array> => {
+    const copy = new Uint8Array(bytes.byteLength)
+    copy.set(bytes)
+    // Pipe via Blob.stream() so readable and writable pump concurrently without
+    // deadlocking browser TransformStream backpressure queues.
+    const output = new Blob([copy]).stream().pipeThrough(transform)
+    const buffer = await new Response(output).arrayBuffer()
+    return new Uint8Array(buffer)
+}
+
 const compressBytes = async (
     bytes: Uint8Array,
 ): Promise<{ compressed: boolean; data: Uint8Array }> => {
@@ -197,14 +210,10 @@ const compressBytes = async (
     }
 
     try {
-        const stream = new CompressionStream("deflate-raw")
-        const writer = stream.writable.getWriter()
-        const copy = new Uint8Array(bytes.byteLength)
-        copy.set(bytes)
-        await writer.write(copy)
-        await writer.close()
-        const buffer = await new Response(stream.readable).arrayBuffer()
-        const compressed = new Uint8Array(buffer)
+        const compressed = await pipeThroughStream(
+            bytes,
+            new CompressionStream("deflate-raw"),
+        )
         if (compressed.byteLength < bytes.byteLength) {
             return { compressed: true, data: compressed }
         }
@@ -215,16 +224,8 @@ const compressBytes = async (
     return { compressed: false, data: bytes }
 }
 
-const decompressBytes = async (bytes: Uint8Array): Promise<Uint8Array> => {
-    const stream = new DecompressionStream("deflate-raw")
-    const writer = stream.writable.getWriter()
-    const copy = new Uint8Array(bytes.byteLength)
-    copy.set(bytes)
-    await writer.write(copy)
-    await writer.close()
-    const buffer = await new Response(stream.readable).arrayBuffer()
-    return new Uint8Array(buffer)
-}
+const decompressBytes = async (bytes: Uint8Array): Promise<Uint8Array> =>
+    pipeThroughStream(bytes, new DecompressionStream("deflate-raw"))
 
 /** Encodes a WebRTC SDP offer/answer into a compact QR-friendly string */
 export const encodeSignalPayload = async (payload: SignalPayload): Promise<string> => {

@@ -615,6 +615,8 @@ export const SessionProvider: React.FC<PropsWithChildren> = ({ children }) => {
                             const pending = pendingJoinRef.current
                             pendingJoinRef.current = null
                             if (msg.ok) {
+                                modeRef.current = "client"
+                                setMode("client")
                                 myPlayerNameRef.current = msg.playerName
                                 setMyPlayerName(msg.playerName)
                                 saveLastUsedPlayerName(msg.playerName)
@@ -961,9 +963,9 @@ export const SessionProvider: React.FC<PropsWithChildren> = ({ children }) => {
                 const { roomCode: parsedCode, answerCode } =
                     await qr.acceptOffer(offerCode)
 
-                modeRef.current = "client"
+                // Keep mode as "local" until the host scans our answer QR and
+                // sends JOIN_ACK, so JoinDialog stays mounted showing the answer QR.
                 roomCodeRef.current = parsedCode
-                setMode("client")
                 setRoomCode(parsedCode)
                 setMyPlayerName(null)
                 setMySecret(null)

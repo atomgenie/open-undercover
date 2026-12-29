@@ -8,14 +8,14 @@ interface props {
 }
 
 /** Crisp QR code rendered on a white neo-brutalist card so cameras read it in dark mode too */
-export const QrCode: React.FC<props> = ({ value, label, size = 240 }) => {
+export const QrCode: React.FC<props> = ({ value, label, size = 260 }) => {
     const [dataUrl, setDataUrl] = useState<string | null>(null)
 
     useEffect(() => {
         let active = true
         QRCode.toDataURL(value, {
             width: size * 2,
-            margin: 1,
+            margin: 2,
             errorCorrectionLevel: "L",
             color: { dark: "#141414", light: "#ffffff" },
         })

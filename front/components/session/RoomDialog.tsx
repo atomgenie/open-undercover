@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import {
     FiCamera,
     FiCheck,
@@ -31,42 +31,59 @@ export const RoomDialog: React.FC<props> = ({ open, onClose }) => {
     // Offline QR pairing state
     const [pairingId, setPairingId] = useState<string | null>(null)
     const [offerCode, setOfferCode] = useState<string | null>(null)
+    const [generating, setGenerating] = useState(false)
     const [scanningAnswer, setScanningAnswer] = useState(false)
     const [pairingStatus, setPairingStatus] = useState<string | null>(null)
     const [pairingError, setPairingError] = useState<string | null>(null)
+    const offerRequestId = useRef(0)
 
     const generateOffer = async () => {
+        const reqId = ++offerRequestId.current
+        setGenerating(true)
         setPairingError(null)
         setPairingStatus(null)
         setScanningAnswer(false)
         if (pairingId) {
             session.cancelQrPairing(pairingId)
+            setPairingId(null)
+            setOfferCode(null)
         }
         try {
             const next = await session.createQrOffer()
+            if (reqId !== offerRequestId.current) {
+                session.cancelQrPairing(next.pairingId)
+                return
+            }
             setPairingId(next.pairingId)
             setOfferCode(next.offerCode)
         } catch (err) {
+            if (reqId !== offerRequestId.current) return
             setPairingError(
                 err instanceof Error ? err.message : "Could not generate QR invite.",
             )
+        } finally {
+            if (reqId === offerRequestId.current) {
+                setGenerating(false)
+            }
         }
     }
 
     useEffect(() => {
         if (!open) {
+            offerRequestId.current++
             if (pairingId) {
                 session.cancelQrPairing(pairingId)
                 setPairingId(null)
                 setOfferCode(null)
             }
+            setGenerating(false)
             setScanningAnswer(false)
             setPairingError(null)
             setPairingStatus(null)
             return
         }
 
-        if (session.activeProtocol === "qr" && !offerCode) {
+        if (session.activeProtocol === "qr" && !offerCode && !generating) {
             void generateOffer()
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -116,7 +133,9 @@ export const RoomDialog: React.FC<props> = ({ open, onClose }) => {
         setPairingError(null)
         try {
             await session.acceptQrAnswer(pairingId, raw.trim())
-            setPairingStatus("Phone paired! Generate another QR to add the next player.")
+            setPairingStatus(
+                "Response accepted! Phone is connecting — tap below to pair the next phone.",
+            )
             setPairingId(null)
             setOfferCode(null)
         } catch (err) {
@@ -127,7 +146,9 @@ export const RoomDialog: React.FC<props> = ({ open, onClose }) => {
     }
 
     const handleProtocolSwitch = async (pref: ProtocolPreference) => {
+        offerRequestId.current++
         setSwitching(true)
+        setGenerating(false)
         setPairingId(null)
         setOfferCode(null)
         setScanningAnswer(false)
@@ -230,6 +251,13 @@ export const RoomDialog: React.FC<props> = ({ open, onClose }) => {
                                         Back to invite QR
                                     </button>
                                 </>
+                            ) : generating ? (
+                                <div className="pop-border bg-surface rounded-2xl w-full py-10 px-4 flex flex-col items-center gap-2">
+                                    <FiRefreshCw className="text-2xl animate-spin text-pop-purple" />
+                                    <span className="text-sm font-extrabold">
+                                        Generating pairing QR…
+                                    </span>
+                                </div>
                             ) : offerCode ? (
                                 <>
                                     <p className="text-sm font-semibold text-muted">

@@ -6,8 +6,8 @@ import {
 } from "./codec"
 import { SessionTransport, TransportChannel } from "./types"
 
-const ICE_WAIT_MAX_MS = 2200
-const ICE_SETTLE_AFTER_CANDIDATE_MS = 400
+const ICE_WAIT_MAX_MS = 2500
+const ICE_SETTLE_AFTER_CANDIDATE_MS = 700
 
 const createPeerConnection = (): RTCPeerConnection => {
     const isOnline = typeof navigator !== "undefined" && navigator.onLine
