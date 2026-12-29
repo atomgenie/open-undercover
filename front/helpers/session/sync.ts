@@ -2,6 +2,7 @@ import * as Y from "yjs"
 import { State, initialState } from "helpers/redux/store"
 import { RoundState, initalState as initialRoundState } from "helpers/redux/round/store"
 import { ROUND_STEP } from "helpers/redux/round/actions"
+import { HIDDEN_VOTE } from "helpers/undercover"
 import { WORDS } from "helpers/words"
 import { Player } from "types/player"
 import { PlayerSecret } from "./types"
@@ -12,8 +13,8 @@ const ROUND_MAP = "round"
 const META_MAP = "meta"
 
 /**
- * Redacts secret words and living players' roles before writing RoundState
- * to the shared Y.Doc. Once the round reaches CONCLUSION, everything is shown.
+ * Redacts secret words, living players' roles and votes that are not revealed yet before
+ * writing RoundState to the shared Y.Doc. Once the round reaches CONCLUSION, everything is shown.
  */
 export const projectRoundStateForPublic = (roundState: RoundState): RoundState => {
     if (roundState.roundStep === ROUND_STEP.CONCLUSION) {
@@ -26,6 +27,11 @@ export const projectRoundStateForPublic = (roundState: RoundState): RoundState =
         undercoverWord: "",
         wordPairIndex: 0,
         validWordIndex: 0,
+        votes: roundState.votesRevealed
+            ? roundState.votes
+            : Object.fromEntries(
+                  Object.keys(roundState.votes).map(voter => [voter, HIDDEN_VOTE]),
+              ),
         players: roundState.players.map(player =>
             player.alive
                 ? {
@@ -39,7 +45,7 @@ export const projectRoundStateForPublic = (roundState: RoundState): RoundState =
 }
 
 /**
- * Extracts only a single player's secret assignment for private peer delivery.
+ * Extracts only a single player's secret assignment and vote for private peer delivery.
  * Undercovers receive their word in all languages without knowing they are undercover.
  */
 export const getPlayerSecret = (
@@ -56,12 +62,15 @@ export const getPlayerSecret = (
         return null
     }
 
+    const vote = roundState.votes[playerName] ?? null
+
     if (player.isMrWhite) {
         return {
             roundId,
             playerName,
             isMrWhite: true,
             words: null,
+            vote,
         }
     }
 
@@ -83,8 +92,12 @@ export const getPlayerSecret = (
             en: pair.en[wordIdx],
             es: pair.es[wordIdx],
         },
+        vote,
     }
 }
+
+/** State that stays on the host. `playedPairs` would give the current words away */
+const PRIVATE_STATE_KEYS: (keyof State)[] = ["darkMode", "playedPairs"]
 
 const setIfChanged = (map: Y.Map<unknown>, key: string, value: unknown) => {
     const prev = map.get(key)
@@ -110,7 +123,7 @@ export const writeGameStateToYDoc = (
         )
 
         for (const [key, value] of Object.entries(state)) {
-            if (key === "darkMode") continue
+            if (PRIVATE_STATE_KEYS.includes(key as keyof State)) continue
             if (key === "players") {
                 setIfChanged(gameMap, "players", playersWithoutPhotos)
             } else {

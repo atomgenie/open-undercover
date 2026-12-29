@@ -13,6 +13,9 @@ export const RoomBanner: React.FC<props> = ({ onOpenRoom }) => {
         return null
     }
 
+    // The host's page was reloaded and the room is being reopened
+    const isReopening = !session.activeProtocol
+
     return (
         <div className="pop-card bg-surface px-3.5 py-2.5 flex items-center gap-3">
             <div
@@ -30,7 +33,11 @@ export const RoomBanner: React.FC<props> = ({ onOpenRoom }) => {
                         Room {session.roomCode}
                     </span>
                     <span className="text-[11px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-surface-muted text-muted">
-                        {session.activeProtocol === "qr" ? "Offline QR" : "Online"}
+                        {isReopening
+                            ? "Reopening…"
+                            : session.activeProtocol === "qr"
+                              ? "Offline QR"
+                              : "Online"}
                     </span>
                 </div>
                 <div className="text-xs font-semibold text-muted truncate">

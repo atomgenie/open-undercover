@@ -3,6 +3,7 @@ import * as Y from "yjs"
 import { GAME_STEPS, initialState, State } from "helpers/redux/store"
 import { initalState as initialRoundState, RoundState } from "helpers/redux/round/store"
 import { ROUND_STEP } from "helpers/redux/round/actions"
+import { HIDDEN_VOTE } from "helpers/undercover"
 import { WORDS } from "helpers/words"
 import {
     getPlayerSecret,
@@ -74,6 +75,30 @@ describe("projectRoundStateForPublic", () => {
     })
 })
 
+describe("hidden votes", () => {
+    const voting = (votesRevealed: boolean): RoundState => ({
+        ...makeRoundState(ROUND_STEP.VOTE),
+        votes: { Alice: "Bob", Bob: "Alice" },
+        votesRevealed,
+    })
+
+    test("other phones see who voted, and for whom only once revealed", () => {
+        expect(projectRoundStateForPublic(voting(false)).votes).toEqual({
+            Alice: HIDDEN_VOTE,
+            Bob: HIDDEN_VOTE,
+        })
+        expect(projectRoundStateForPublic(voting(true)).votes).toEqual({
+            Alice: "Bob",
+            Bob: "Alice",
+        })
+    })
+
+    test("each player still knows their own vote", () => {
+        expect(getPlayerSecret(voting(false), 1, "Alice")?.vote).toBe("Bob")
+        expect(getPlayerSecret(voting(false), 1, "Carol")?.vote).toBeNull()
+    })
+})
+
 describe("getPlayerSecret", () => {
     test("gives civilians and undercovers their respective words in all 3 languages", () => {
         const state = makeRoundState(ROUND_STEP.DISTRIBUTION)
@@ -86,18 +111,21 @@ describe("getPlayerSecret", () => {
             playerName: "Alice",
             isMrWhite: false,
             words: { fr: WORDS[0].fr[0], en: WORDS[0].en[0], es: WORDS[0].es[0] },
+            vote: null,
         })
         expect(bobSecret).toEqual({
             roundId: 2,
             playerName: "Bob",
             isMrWhite: false,
             words: { fr: WORDS[0].fr[1], en: WORDS[0].en[1], es: WORDS[0].es[1] },
+            vote: null,
         })
         expect(carolSecret).toEqual({
             roundId: 2,
             playerName: "Carol",
             isMrWhite: true,
             words: null,
+            vote: null,
         })
     })
 })
@@ -128,6 +156,14 @@ describe("Y.Doc game and round sync", () => {
         expect(result!.state.players).toEqual(hostState.players)
         expect(result!.hostPlayerName).toBe("Alice")
         expect(result!.connectedPlayers).toEqual(["Alice", "Bob"])
+    })
+
+    test("never shares the played pairs, which include the current one", () => {
+        const doc = new Y.Doc()
+        writeGameStateToYDoc(doc, { ...initialState, playedPairs: [4, 2] }, "Alice", [])
+
+        expect(doc.getMap("game").has("playedPairs")).toBe(false)
+        expect(readGameStateFromYDoc(doc, false)?.state.playedPairs).toEqual([])
     })
 
     test("syncs redacted round state through Y.Doc", () => {

@@ -13,6 +13,7 @@ import { ActionsRound, ROUND_STEP } from "./actions"
 import {
     getCivilsAlive,
     getUndercoverAlive,
+    getVoteTally,
     isCivilsWin,
     isEnd,
     isUndercoversWin,
@@ -49,6 +50,10 @@ export interface RoundState {
     wordSeenBy: string[]
     /** Active votes for the current elimination: voterName -> targetName */
     votes: Record<string, string>
+    /** Votes are secret until the host reveals them all at once (multi-phone mode) */
+    votesRevealed: boolean
+    /** Tied players everyone votes between again, or null when anyone can be voted for */
+    voteCandidates: string[] | null
     /** Latest ejection or Mr. White guess announcement, synced across devices */
     lastReveal: RoundReveal | null
     /** Public count of living undercovers + Mr. White (safe when roles are redacted) */
@@ -74,6 +79,8 @@ export const initalState: RoundState = {
     starterName: null,
     wordSeenBy: [],
     votes: {},
+    votesRevealed: false,
+    voteCandidates: null,
     lastReveal: null,
     undercoversAliveCount: 0,
     winner: null,
@@ -99,6 +106,9 @@ const getNextRoundStep = (step: ROUND_STEP): ROUND_STEP => {
             return ROUND_STEP.INITIALISATION
     }
 }
+
+const isVoting = (state: RoundState) =>
+    state.roundStep === ROUND_STEP.VOTE && !state.isEnd && !state.mrWhiteGuessing
 
 export const roundReducer: Reducer<RoundState, ActionsRound> = (state, action) => {
     let newState: RoundState = state
@@ -133,11 +143,7 @@ export const roundReducer: Reducer<RoundState, ActionsRound> = (state, action) =
             }
             return newState
         case "CAST_VOTE": {
-            if (
-                state.roundStep !== ROUND_STEP.VOTE ||
-                state.isEnd ||
-                state.mrWhiteGuessing
-            ) {
+            if (!isVoting(state) || state.votesRevealed) {
                 return state
             }
             const voter = state.players.find(p => p.name === action.voterName && p.alive)
@@ -154,11 +160,34 @@ export const roundReducer: Reducer<RoundState, ActionsRound> = (state, action) =
                 if (!target || target.name === voter.name) {
                     return state
                 }
+                if (state.voteCandidates && !state.voteCandidates.includes(target.name)) {
+                    return state
+                }
                 nextVotes[action.voterName] = action.targetName
             }
             return {
                 ...state,
                 votes: nextVotes,
+            }
+        }
+        case "REVEAL_VOTES":
+            if (
+                !isVoting(state) ||
+                getVoteTally(state.votes, state.players).votedPlayers.length === 0
+            ) {
+                return state
+            }
+            return { ...state, votesRevealed: true }
+        case "START_REVOTE": {
+            const { leaders } = getVoteTally(state.votes, state.players)
+            if (!isVoting(state) || !state.votesRevealed || leaders.length < 2) {
+                return state
+            }
+            return {
+                ...state,
+                votes: {},
+                votesRevealed: false,
+                voteCandidates: leaders,
             }
         }
         case "KILL_PLAYER":
@@ -183,6 +212,8 @@ export const roundReducer: Reducer<RoundState, ActionsRound> = (state, action) =
                     ...state,
                     players: newPlayers,
                     votes: {},
+                    votesRevealed: false,
+                    voteCandidates: null,
                     mrWhiteGuessing: killedPlayer.isMrWhite ? killedPlayer.name : null,
                     lastReveal: killedPlayer.isMrWhite
                         ? state.lastReveal
@@ -292,9 +323,17 @@ export const roundReducer: Reducer<RoundState, ActionsRound> = (state, action) =
 }
 
 export const StoreRoundProvider: React.FC<PropsWithChildren> = ({ children }) => {
-    const [localState, localDispatch] = useReducer(roundReducer, initalState)
     const { roundId } = useStoreState()
     const session = useSession()
+    const [localState, localDispatch] = useReducer(
+        roundReducer,
+        initalState,
+        initial => ({
+            ...initial,
+            // The host's page was reloaded in the middle of this round
+            ...session.getRestoredRound(roundId),
+        }),
+    )
 
     useEffect(() => {
         return session.registerRoundBridge(localDispatch)

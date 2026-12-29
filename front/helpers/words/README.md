@@ -12,14 +12,14 @@ project, and a checklist you can run every candidate through.
 ## 1. How the game uses a pair
 
 Understanding the mechanic is the whole key to designing good pairs. Here is what
-actually happens each round (see `components/round/Round.tsx`):
+actually happens each round (see `createRoundSetup` in `helpers/undercover/round.ts`):
 
 ```ts
-const randPosition   = Math.trunc(Math.random() * WORDS.length) // pick a random pair
-const randUndercover = Math.trunc(Math.random() * 2) as 0 | 1    // pick which slot is "civilian"
+const wordPairIndex  = pickWordPairIndex(playedPairs, random)    // pick a pair not played yet
+const validWordIndex = Math.trunc(random() * 2) as 0 | 1         // pick which slot is "civilian"
 
-const valid          = WORDS[randPosition].fr[randUndercover]     // → all Civilians
-const undercoverWord = WORDS[randPosition].fr[1 - randUndercover]  // → the Undercover(s)
+const validWord      = WORDS[wordPairIndex].fr[validWordIndex]      // → all Civilians
+const undercoverWord = WORDS[wordPairIndex].fr[1 - validWordIndex]  // → the Undercover(s)
 ```
 
 Three consequences follow, and every one of them shapes what a "good" pair is:

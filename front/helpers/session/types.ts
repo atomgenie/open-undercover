@@ -15,6 +15,8 @@ export interface PlayerSecret {
     isMrWhite: boolean
     /** Secret word in every supported language, or null for Mr. White */
     words: Record<Language, string> | null
+    /** Who this player is voting for, as votes stay hidden until they are revealed */
+    vote: string | null
 }
 
 export type ClientIntent =
@@ -30,7 +32,8 @@ export type ClientIntent =
     | { type: "SUBMIT_MR_WHITE_GUESS"; guess: string }
 
 export type HostMessage =
-    | { type: "HOST_ANNOUNCE"; roomCode: string }
+    /** `hostId` survives a reload of the host's page, unlike its peer ID */
+    | { type: "HOST_ANNOUNCE"; roomCode: string; hostId: string }
     | { type: "JOIN_ACK"; ok: true; playerName: string }
     | { type: "JOIN_ACK"; ok: false; reason: string }
     | { type: "SECRET"; secret: PlayerSecret | null }

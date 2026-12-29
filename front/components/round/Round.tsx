@@ -1,4 +1,4 @@
-import { useStoreState } from "helpers/redux"
+import { useStoreDispatch, useStoreState } from "helpers/redux"
 import { ROUND_STEP, useRoundDispatcher, useRoundState } from "helpers/redux/round"
 import { useSession } from "helpers/session"
 import { createRoundSetup } from "helpers/undercover"
@@ -8,7 +8,9 @@ import { Distribution } from "./components/Distribution"
 import { Conclusion } from "./components/Conclusion"
 
 export const Round: React.FC = () => {
-    const { players, undercovers, mrWhite, continueAfterMrWhiteGuess } = useStoreState()
+    const { players, undercovers, mrWhite, continueAfterMrWhiteGuess, playedPairs } =
+        useStoreState()
+    const storeDispatch = useStoreDispatch()
     const roundState = useRoundState()
     const roundDispatch = useRoundDispatcher()
     const session = useSession()
@@ -26,12 +28,14 @@ export const Round: React.FC = () => {
             undercovers,
             mrWhite,
             continueAfterMrWhiteGuess,
+            playedPairs,
         )
 
         roundDispatch({
             type: "INIT_ROUND",
             ...setup,
         })
+        storeDispatch({ type: "RECORD_PAIR", wordPairIndex: setup.wordPairIndex })
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [roundState.roundStep, session.isController])
 

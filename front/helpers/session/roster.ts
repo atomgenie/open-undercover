@@ -47,6 +47,16 @@ export class PlayerRoster {
         return Array.from(new Set(this.peers.values()))
     }
 
+    /** Player name -> token, to save the seats */
+    getTokens(): Record<string, string> {
+        return Object.fromEntries(this.tokens)
+    }
+
+    /** Gives every saved seat back to its phone, once it reconnects */
+    restoreTokens(tokens: Record<string, string>) {
+        this.tokens = new Map(Object.entries(tokens))
+    }
+
     /** Forgets every connection but keeps the tokens, so phones can come back */
     clearPeers() {
         this.peers.clear()

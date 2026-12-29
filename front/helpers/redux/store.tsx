@@ -12,7 +12,7 @@ import {
 } from "react"
 
 import { Player } from "types/player"
-import { getMaxUndercovers, recordStarter } from "helpers/undercover"
+import { getMaxUndercovers, recordPlayedPair, recordStarter } from "helpers/undercover"
 import { useSession } from "helpers/session"
 import { Actions } from "./actions"
 
@@ -32,6 +32,11 @@ export interface State {
     /** When true, Mr. White guessing the word right scores but doesn't end the round */
     continueAfterMrWhiteGuess: boolean
     roundId: number
+    /**
+     * Word pairs already played, kept from one game to the next. Never shared with the
+     * other phones: the last one is the current pair
+     */
+    playedPairs: number[]
 }
 
 export const initialState: State = {
@@ -43,6 +48,7 @@ export const initialState: State = {
     mrWhite: false,
     continueAfterMrWhiteGuess: false,
     roundId: 0,
+    playedPairs: [],
 }
 
 const StoreContext = createContext<{
@@ -58,6 +64,7 @@ export const gameReducer: Reducer<State, Actions> = (state, action) => {
             return {
                 ...initialState,
                 darkMode: state.darkMode,
+                playedPairs: state.playedPairs,
             }
         case "INIT":
             return {
@@ -68,6 +75,7 @@ export const gameReducer: Reducer<State, Actions> = (state, action) => {
             return {
                 ...initialState,
                 darkMode: state.darkMode,
+                playedPairs: state.playedPairs,
                 gameStep: GAME_STEPS.INIT,
                 players: [action.hostPlayer],
             }
@@ -175,6 +183,11 @@ export const gameReducer: Reducer<State, Actions> = (state, action) => {
                 ...state,
                 players: recordStarter(state.players, action.playerName),
             }
+        case "RECORD_PAIR":
+            return {
+                ...state,
+                playedPairs: recordPlayedPair(state.playedPairs, action.wordPairIndex),
+            }
         case "ADD_SCORE":
             return {
                 ...state,
@@ -216,7 +229,11 @@ export const StoreProvider: React.FC<PropsWithChildren> = ({ children }) => {
                 if (now - parsed.timestamp < 24 * 60 * 60 * 1000) {
                     localDispatch({ type: "HYDRATE", state: parsed.state })
                 } else {
-                    localStorage.removeItem("OPEN_UNDERCOVER_STATE")
+                    // Too old to resume, but still avoid the pairs played back then
+                    localDispatch({
+                        type: "HYDRATE",
+                        state: { playedPairs: parsed.state?.playedPairs ?? [] },
+                    })
                 }
             } catch (e) {
                 console.error("Failed to load state", e)

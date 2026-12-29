@@ -63,6 +63,12 @@ interface RecordStarter {
     playerName: string
 }
 
+/** Remembers a word pair, so it isn't drawn again */
+interface RecordPair {
+    type: "RECORD_PAIR"
+    wordPairIndex: number
+}
+
 interface HydrateAction {
     type: "HYDRATE"
     state: any
@@ -105,6 +111,7 @@ export type Actions =
     | SetContinueAfterMrWhiteGuess
     | AddScore
     | RecordStarter
+    | RecordPair
     | HydrateAction
     | SetPlayerLanguage
     | SetPlayerPhoto

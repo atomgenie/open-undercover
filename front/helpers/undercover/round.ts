@@ -13,6 +13,28 @@ export interface RoundSetup {
 }
 
 /**
+ * Draws a word pair that has not been played yet, or any pair once they all have been
+ */
+export const pickWordPairIndex = (
+    playedPairs: number[],
+    random: () => number = Math.random,
+): number => {
+    const played = new Set(playedPairs)
+    const all = WORDS.map((_, index) => index)
+    const unplayed = all.filter(index => !played.has(index))
+    const pool = unplayed.length > 0 ? unplayed : all
+    return pool[Math.trunc(random() * pool.length)]
+}
+
+/** Remembers a played pair, and starts over once every pair has been played */
+export const recordPlayedPair = (playedPairs: number[], pairIndex: number): number[] => {
+    if (playedPairs.includes(pairIndex)) {
+        return playedPairs.length >= WORDS.length ? [pairIndex] : playedPairs
+    }
+    return [...playedPairs, pairIndex]
+}
+
+/**
  * Picks a word pair, assigns Undercover / Mr. White roles, and chooses the
  * first speaker. Pure and deterministic when given a custom `random` function.
  */
@@ -21,9 +43,10 @@ export const createRoundSetup = (
     undercovers: number,
     mrWhite: boolean,
     continueAfterMrWhiteGuess: boolean,
+    playedPairs: number[] = [],
     random: () => number = Math.random,
 ): RoundSetup => {
-    const wordPairIndex = Math.trunc(random() * WORDS.length)
+    const wordPairIndex = pickWordPairIndex(playedPairs, random)
     const validWordIndex = Math.trunc(random() * 2) as 0 | 1
 
     const validWord = WORDS[wordPairIndex].fr[validWordIndex]
@@ -66,19 +89,34 @@ export const createRoundSetup = (
     }
 }
 
+/**
+ * Keeps only what matters to recognize a word: "Pâte à  tartiner" and "pate-a-tartiner"
+ * are the same guess
+ */
+export const normalizeGuess = (text: string): string =>
+    text
+        .toLowerCase()
+        .replace(/œ/g, "oe")
+        .replace(/æ/g, "ae")
+        .replace(/ß/g, "ss")
+        .normalize("NFD")
+        .replace(/[^\p{L}\p{N}]/gu, "")
+
 /** Matches Mr. White's guess against the civilians' word in any supported language */
 export const checkMrWhiteGuess = (
     guess: string,
     wordPairIndex: number,
     validWordIndex: 0 | 1,
 ): boolean => {
-    const trimmed = guess.trim().toLowerCase()
-    if (!trimmed) return false
+    const normalized = normalizeGuess(guess)
+    if (!normalized) return false
 
     const pair = WORDS[wordPairIndex]
     if (!pair) return false
 
-    return LANGUAGES.some(lang => trimmed === pair[lang][validWordIndex].toLowerCase())
+    return LANGUAGES.some(
+        lang => normalized === normalizeGuess(pair[lang][validWordIndex]),
+    )
 }
 
 /** Checks Mr. White's guess and builds the round action that announces the result */
@@ -93,6 +131,12 @@ export const resolveMrWhiteGuess = (
         : ("MW_GUESS_WRONG" as const),
     nextStarterName: pickStarter(round.players, players, random)?.name ?? null,
 })
+
+/**
+ * Replaces the target of a vote on child phones until the votes are revealed: they can
+ * tell who has voted, but not for whom
+ */
+export const HIDDEN_VOTE = ""
 
 export interface VoteTally {
     /** Map from target player name to list of voters who picked them */
@@ -109,7 +153,10 @@ export interface VoteTally {
     topVotes: number
 }
 
-/** Summarizes live player votes, ignoring eliminated voters or targets */
+/**
+ * Summarizes live player votes, ignoring eliminated voters or targets. Hidden votes only
+ * count as cast.
+ */
 export const getVoteTally = (
     votes: Record<string, string>,
     players: PlayerRound[],
@@ -119,7 +166,14 @@ export const getVoteTally = (
     const votedSet = new Set<string>()
 
     for (const [voter, target] of Object.entries(votes)) {
-        if (!aliveNames.has(voter) || !aliveNames.has(target)) {
+        if (!aliveNames.has(voter)) {
+            continue
+        }
+        if (target === HIDDEN_VOTE) {
+            votedSet.add(voter)
+            continue
+        }
+        if (!aliveNames.has(target)) {
             continue
         }
         votedSet.add(voter)
@@ -169,17 +223,29 @@ export const splitMissing = (
     offline: missing.filter(name => !connected.includes(name)),
 })
 
+/** The votes can be shown once every connected player has voted */
+export const canRevealVotes = (tally: VoteTally, connected: string[]): boolean =>
+    tally.votedPlayers.length > 0 &&
+    splitMissing(tally.missingVoters, connected).waitingFor.length === 0
+
 /**
- * Who the host may eject: nobody until every connected player has voted, then the most
- * voted player, or one of them on a tie. Anyone alive if nobody was able to vote.
+ * Who the host may eject: nobody until the votes are revealed, then the most voted
+ * player, or one of them on a tie. When every voter is offline, there is nothing to
+ * reveal: anyone the vote was about.
  */
 export const getEjectable = (
     tally: VoteTally,
-    players: PlayerRound[],
+    round: {
+        players: PlayerRound[]
+        votesRevealed: boolean
+        voteCandidates: string[] | null
+    },
     connected: string[],
 ): string[] => {
+    if (round.votesRevealed) return tally.leaders
+    if (tally.votedPlayers.length > 0) return []
     if (splitMissing(tally.missingVoters, connected).waitingFor.length > 0) return []
-    return tally.leaders.length > 0
-        ? tally.leaders
-        : players.filter(p => p.alive).map(p => p.name)
+    return round.players
+        .filter(p => p.alive && (round.voteCandidates?.includes(p.name) ?? true))
+        .map(p => p.name)
 }

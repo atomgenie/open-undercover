@@ -27,6 +27,16 @@ interface CastVote {
     targetName: string | null
 }
 
+/** Shows who voted for whom, and closes the vote */
+interface RevealVotes {
+    type: "REVEAL_VOTES"
+}
+
+/** After a tie: everyone votes again, only between the tied players */
+interface StartRevote {
+    type: "START_REVOTE"
+}
+
 interface KillPlayer {
     type: "KILL_PLAYER"
     playerName: string
@@ -62,6 +72,8 @@ export type ActionsRound =
     | NextStepAction
     | MarkWordSeen
     | CastVote
+    | RevealVotes
+    | StartRevote
     | KillPlayer
     | IncrementVoteNumber
     | SetScoreAdd

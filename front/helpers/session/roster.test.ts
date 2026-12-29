@@ -36,4 +36,15 @@ describe("PlayerRoster", () => {
         expect(roster.removePlayer("Alice")).toEqual([])
         expect(roster.playerNames()).toEqual(["Bob"])
     })
+
+    test("gives the seats back after the host reloads", () => {
+        const before = new PlayerRoster()
+        before.claim("peer-1", "Alice", "token-a")
+
+        const after = new PlayerRoster()
+        after.restoreTokens(JSON.parse(JSON.stringify(before.getTokens())))
+        expect(after.playerNames()).toEqual([])
+        expect(after.claim("peer-2", "Alice", "token-a")).toBe(true)
+        expect(after.claim("peer-3", "Alice", "token-b")).toBe(false)
+    })
 })

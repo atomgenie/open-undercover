@@ -6,7 +6,7 @@ interface props {
     selected: boolean
     disabled: boolean
     onSelect: () => void
-    /** Players currently voting for this player (multi-phone mode) */
+    /** Players who voted for this player, once revealed (multi-phone mode) */
     voters?: string[]
     /** True when this card belongs to the local phone's own player */
     isSelf?: boolean
@@ -49,7 +49,10 @@ export const VotePlayer: React.FC<props> = ({
     return (
         <li>
             <button
+                // Votes that were just revealed must stay easy to read
                 className={`relative pop-card pop-press w-full p-3 flex flex-col items-center gap-2 min-h-36 justify-center transition-transform ${
+                    voters.length > 0 ? "disabled:opacity-100" : ""
+                } ${
                     selected
                         ? "bg-pop-yellow text-ink -translate-y-1 -rotate-1"
                         : "bg-surface text-fg"

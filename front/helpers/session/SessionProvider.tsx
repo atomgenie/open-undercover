@@ -28,9 +28,10 @@ import {
     SessionTransport,
 } from "./types"
 import { decodeJson, encodeJson, generateRoomCode, normalizeRoomCode } from "./codec"
-import { getClientToken, saveLastUsedPlayerName } from "./identity"
+import { createId, getClientToken, saveLastUsedPlayerName } from "./identity"
 import { cleanPlayerName, parseClientIntent } from "./intent"
 import { PlayerRoster } from "./roster"
+import { clearSavedRoom, loadRoom, saveRoom } from "./savedRoom"
 import {
     getPlayerSecret,
     readGameStateFromYDoc,
@@ -40,6 +41,7 @@ import {
 } from "./sync"
 import { createTrysteroTransport } from "./trysteroTransport"
 import { createQrWebRtcTransport, QrWebRtcTransport } from "./qrWebRtcTransport"
+import { useWakeLock } from "./useWakeLock"
 
 /** Leaves time to be found through the relays, then for a full connection attempt (15s) */
 const JOIN_TIMEOUT_MS = 30_000
@@ -135,6 +137,8 @@ export interface SessionContextValue extends SessionView {
     registerRoundBridge: (dispatch: Dispatch<ActionsRound>) => () => void
     publishGameState: (state: State) => void
     publishRoundState: (roundState: RoundState, roundId: number) => void
+    /** Host: the round to resume after a reload, or null to start a new one */
+    getRestoredRound: (roundId: number) => RoundState | null
 }
 
 const noop = () => {}
@@ -160,6 +164,7 @@ const SessionContext = createContext<SessionContextValue>({
     registerRoundBridge: () => noopUnsub,
     publishGameState: noop,
     publishRoundState: noop,
+    getRestoredRound: () => null,
 })
 
 const errorMessage = (error: unknown, fallback: string) =>
@@ -175,12 +180,15 @@ export const SessionProvider: React.FC<PropsWithChildren> = ({ children }) => {
         setView(viewRef.current)
     }, [])
 
+    /** The host's document. Child phones have `hostDocsRef` instead */
     const ydocRef = useRef<Y.Doc | null>(null)
     const transportRef = useRef<SessionTransport | null>(null)
     const qrTransportRef = useRef<QrWebRtcTransport | null>(null)
     const transportUnsubsRef = useRef<(() => void)[]>([])
     /** Bumped by every connection or exit, so a slow connection can tell it is stale */
     const attemptRef = useRef(0)
+    /** Identifies the host of the current room, even after it reloads its page */
+    const hostIdRef = useRef<string | null>(null)
 
     // Host-side refs
     const hostGameDispatchRef = useRef<Dispatch<Actions> | null>(null)
@@ -190,11 +198,20 @@ export const SessionProvider: React.FC<PropsWithChildren> = ({ children }) => {
     const latestRoundRef = useRef<{ roundId: number; roundState: RoundState } | null>(
         null,
     )
+    /** Set after a reload, until the round resumes */
+    const restoredRoundRef = useRef<{ roundId: number; roundState: RoundState } | null>(
+        null,
+    )
     const rosterRef = useRef(new PlayerRoster())
     const lastSentSecretRef = useRef<Map<string, string>>(new Map())
 
     // Client-side refs
     const hostPeerIdRef = useRef<string | null>(null)
+    /**
+     * One document per peer that shares one, which is only ever the host. A host that
+     * reloaded starts a new document, that must not be merged with the previous one.
+     */
+    const hostDocsRef = useRef<Map<string, Y.Doc>>(new Map())
     const pendingJoinRef = useRef<{
         playerName: string
         photo?: string
@@ -208,6 +225,11 @@ export const SessionProvider: React.FC<PropsWithChildren> = ({ children }) => {
     )
     const clearNotice = useCallback(() => update({ statusNotice: null }), [update])
     const clearError = useCallback(() => update({ error: null }), [update])
+
+    useWakeLock(
+        // The room lives on the host's phone, and QR phones can't reconnect by themselves
+        view.mode === "host" || (view.mode === "client" && view.activeProtocol === "qr"),
+    )
 
     // --- Lifecycle ---------------------------------------------------------------
 
@@ -237,6 +259,11 @@ export const SessionProvider: React.FC<PropsWithChildren> = ({ children }) => {
             closeTransport(options)
             ydocRef.current?.destroy()
             ydocRef.current = null
+            hostDocsRef.current.forEach(doc => doc.destroy())
+            hostDocsRef.current.clear()
+            hostIdRef.current = null
+            restoredRoundRef.current = null
+            clearSavedRoom()
             rosterRef.current.clear()
             lastSentSecretRef.current.clear()
             latestGameRef.current = null
@@ -271,6 +298,23 @@ export const SessionProvider: React.FC<PropsWithChildren> = ({ children }) => {
         transportRef.current?.send("host", encodeJson(msg), peerId)
     }, [])
 
+    /** Lets the room survive a reload of this page */
+    const persistRoom = useCallback(() => {
+        const { mode, roomCode, hostPlayerName, protocolPreference } = viewRef.current
+        const game = latestGameRef.current
+        if (mode !== "host" || !roomCode || !hostPlayerName || !game) return
+
+        saveRoom({
+            roomCode,
+            hostId: hostIdRef.current ?? "",
+            hostPlayerName,
+            protocolPreference,
+            tokens: rosterRef.current.getTokens(),
+            game,
+            round: latestRoundRef.current,
+        })
+    }, [])
+
     /** Publishes the latest game state, along with who is connected right now */
     const syncGameToDoc = useCallback(() => {
         const { hostPlayerName } = viewRef.current
@@ -290,7 +334,8 @@ export const SessionProvider: React.FC<PropsWithChildren> = ({ children }) => {
                 connectedPlayers,
             )
         }
-    }, [update])
+        persistRoom()
+    }, [persistRoom, update])
 
     const sendSecretToPeer = useCallback(
         (peerId: string, playerName: string) => {
@@ -367,6 +412,15 @@ export const SessionProvider: React.FC<PropsWithChildren> = ({ children }) => {
                     }
                 }
 
+                // Whatever went wrong or was being waited for is over
+                const connected = roster.playerNames()
+                const isEveryoneHere = game.players.every(
+                    ({ name }) =>
+                        name === viewRef.current.hostPlayerName ||
+                        connected.includes(name),
+                )
+                if (isEveryoneHere) update({ statusNotice: null })
+
                 sendHostMsg({ type: "JOIN_ACK", ok: true, playerName }, peerId)
                 syncGameToDoc()
                 lastSentSecretRef.current.delete(peerId)
@@ -417,7 +471,7 @@ export const SessionProvider: React.FC<PropsWithChildren> = ({ children }) => {
                     return
             }
         },
-        [sendHostMsg, sendSecretToPeer, syncGameToDoc],
+        [sendHostMsg, sendSecretToPeer, syncGameToDoc, update],
     )
 
     const attachHostTransport = useCallback(
@@ -427,7 +481,8 @@ export const SessionProvider: React.FC<PropsWithChildren> = ({ children }) => {
 
             attachTransport(transport, () => [
                 transport.onPeerJoin(peerId => {
-                    sendHostMsg({ type: "HOST_ANNOUNCE", roomCode }, peerId)
+                    const hostId = hostIdRef.current ?? ""
+                    sendHostMsg({ type: "HOST_ANNOUNCE", roomCode, hostId }, peerId)
                     if (ydocRef.current) {
                         const doc = Y.encodeStateAsUpdate(ydocRef.current)
                         transport.send("yjs", doc, peerId)
@@ -474,6 +529,14 @@ export const SessionProvider: React.FC<PropsWithChildren> = ({ children }) => {
         [],
     )
 
+    const createHostDoc = useCallback(() => {
+        const doc = new Y.Doc()
+        doc.on("update", (data: Uint8Array) => {
+            transportRef.current?.send("yjs", data)
+        })
+        ydocRef.current = doc
+    }, [])
+
     const hostRoom: SessionContextValue["hostRoom"] = useCallback(
         async (hostName, options) => {
             const failed = { ok: false, protocol: null }
@@ -511,11 +574,8 @@ export const SessionProvider: React.FC<PropsWithChildren> = ({ children }) => {
                 score: 0,
                 ...(options?.photo ? { photo: options.photo } : {}),
             }
-            const doc = new Y.Doc()
-            doc.on("update", (data: Uint8Array) => {
-                transportRef.current?.send("yjs", data)
-            })
-            ydocRef.current = doc
+            createHostDoc()
+            hostIdRef.current = createId()
             // Joins can arrive before React has published the new game
             latestGameRef.current = {
                 ...initialState,
@@ -537,13 +597,64 @@ export const SessionProvider: React.FC<PropsWithChildren> = ({ children }) => {
 
             return { ok: true, protocol: transport.protocol }
         },
-        [attachHostTransport, openHostTransport, update],
+        [attachHostTransport, createHostDoc, openHostTransport, update],
     )
+
+    /** Reopens the room this page was hosting before it got reloaded */
+    const restoreRoom = useCallback(async () => {
+        const saved = loadRoom()
+        const gameDispatch = hostGameDispatchRef.current
+        if (!saved || !gameDispatch) return
+
+        const { roomCode, hostPlayerName, protocolPreference } = saved
+        const attempt = ++attemptRef.current
+
+        const game: State = { ...initialState, ...saved.game }
+        hostIdRef.current = saved.hostId
+        rosterRef.current.restoreTokens(saved.tokens)
+        latestGameRef.current = game
+        latestRoundRef.current = saved.round
+        restoredRoundRef.current = saved.round
+        createHostDoc()
+        update({
+            mode: "host",
+            roomCode,
+            protocolPreference,
+            myPlayerName: hostPlayerName,
+            hostPlayerName,
+            connectedPlayers: [hostPlayerName],
+            connectionStatus: "connecting",
+        })
+        gameDispatch({ type: "HYDRATE", state: game })
+
+        // Without the relays, pairing with QR codes is the only way to go on
+        const pref = protocolPreference === "trystero" ? "auto" : protocolPreference
+        const { transport, notice } = await openHostTransport(roomCode, pref)
+        if (attempt !== attemptRef.current) {
+            transport.destroy()
+            return
+        }
+
+        const isAlone = game.players.length < 2
+        update({
+            connectionStatus: "connected",
+            ...(notice && { protocolPreference: pref }),
+            statusNotice:
+                notice ??
+                (isAlone
+                    ? null
+                    : transport.protocol === "qr"
+                      ? "Room restored. Pair the other phones again with QR codes."
+                      : "Room restored. The other phones will reconnect by themselves."),
+        })
+        attachHostTransport(transport, roomCode)
+    }, [attachHostTransport, createHostDoc, openHostTransport, update])
 
     const switchHostProtocol = useCallback(
         async (pref: ProtocolPreference) => {
             const { mode, roomCode, activeProtocol, protocolPreference } = viewRef.current
-            if (mode !== "host" || !roomCode) return
+            // No transport yet: the room is still being restored
+            if (mode !== "host" || !roomCode || !activeProtocol) return
 
             update({ protocolPreference: pref, error: null })
             if (activeProtocol === (pref === "qr" ? "qr" : "trystero")) return
@@ -614,14 +725,39 @@ export const SessionProvider: React.FC<PropsWithChildren> = ({ children }) => {
         sendToHost({ type: "HELLO", token: getClientToken(), playerName: myPlayerName })
     }, [sendToHost])
 
+    /** Shows what the current host shares, and forgets the documents of the others */
+    const showHostDoc = useCallback(() => {
+        const docs = hostDocsRef.current
+        for (const [peerId, doc] of docs) {
+            if (peerId === hostPeerIdRef.current) continue
+            doc.destroy()
+            docs.delete(peerId)
+        }
+
+        const doc = hostPeerIdRef.current && docs.get(hostPeerIdRef.current)
+        if (!doc) return
+        const game = readGameStateFromYDoc(doc, getLocalDarkModeRef.current())
+        const round = readRoundStateFromYDoc(doc)
+        update({
+            ...(game && {
+                syncedGameState: game.state,
+                hostPlayerName: game.hostPlayerName,
+                connectedPlayers: game.connectedPlayers,
+            }),
+            ...(round && { syncedRound: round }),
+        })
+    }, [update])
+
     const handleHostMessage = useCallback(
         (msg: HostMessage, peerId: string) => {
-            // Everyone in an online room is connected to each other: only listen to the
-            // first phone that announced itself as the host
-            if (hostPeerIdRef.current && hostPeerIdRef.current !== peerId) return
-
             if (msg.type === "HOST_ANNOUNCE") {
+                // Everyone in an online room is connected to each other: only listen to
+                // the first phone that announced itself as the host. It comes back as
+                // another peer when it reloads, maybe before the old one is seen leaving.
+                if (hostIdRef.current && hostIdRef.current !== msg.hostId) return
+                hostIdRef.current = msg.hostId
                 hostPeerIdRef.current = peerId
+                showHostDoc()
                 update({
                     roomCode: msg.roomCode,
                     connectionStatus: "connected",
@@ -641,7 +777,7 @@ export const SessionProvider: React.FC<PropsWithChildren> = ({ children }) => {
                 return
             }
 
-            if (!hostPeerIdRef.current) return
+            if (hostPeerIdRef.current !== peerId) return
 
             switch (msg.type) {
                 case "JOIN_ACK": {
@@ -674,35 +810,24 @@ export const SessionProvider: React.FC<PropsWithChildren> = ({ children }) => {
                     return
             }
         },
-        [resetSession, sendHello, sendToHost, update],
+        [resetSession, sendHello, sendToHost, showHostDoc, update],
     )
 
     const attachClientTransport = useCallback(
         (transport: SessionTransport) => {
-            ydocRef.current?.destroy()
-            const doc = new Y.Doc()
-            ydocRef.current = doc
-            doc.on("update", () => {
-                const game = readGameStateFromYDoc(doc, getLocalDarkModeRef.current())
-                const round = readRoundStateFromYDoc(doc)
-                update({
-                    ...(game && {
-                        syncedGameState: game.state,
-                        hostPlayerName: game.hostPlayerName,
-                        connectedPlayers: game.connectedPlayers,
-                    }),
-                    ...(round && { syncedRound: round }),
-                })
-            })
-
             attachTransport(transport, () => [
                 transport.onMessage("yjs", (data, peerId) => {
-                    if (hostPeerIdRef.current && hostPeerIdRef.current !== peerId) return
+                    // Can arrive before the announcement of a new host
+                    const docs = hostDocsRef.current
+                    const doc = docs.get(peerId) ?? new Y.Doc()
+                    docs.set(peerId, doc)
                     try {
                         Y.applyUpdate(doc, data, "remote")
                     } catch (e) {
                         console.error("Failed to apply Yjs update", e)
+                        return
                     }
+                    if (peerId === hostPeerIdRef.current) showHostDoc()
                 }),
                 transport.onMessage("host", (data, peerId) => {
                     const msg = decodeJson<HostMessage>(data)
@@ -732,7 +857,7 @@ export const SessionProvider: React.FC<PropsWithChildren> = ({ children }) => {
                 }),
             ])
         },
-        [attachTransport, handleHostMessage, update],
+        [attachTransport, handleHostMessage, showHostDoc, update],
     )
 
     const joinOnlineRoom: SessionContextValue["joinOnlineRoom"] = useCallback(
@@ -902,14 +1027,27 @@ export const SessionProvider: React.FC<PropsWithChildren> = ({ children }) => {
         (roundState: RoundState, roundId: number) => {
             if (viewRef.current.mode !== "host" || !ydocRef.current) return
 
+            restoredRoundRef.current = null
             latestRoundRef.current = { roundId, roundState }
             writeRoundStateToYDoc(ydocRef.current, roundState, roundId)
             for (const [peerId, playerName] of rosterRef.current.entries()) {
                 sendSecretToPeer(peerId, playerName)
             }
+            persistRoom()
         },
-        [sendSecretToPeer],
+        [persistRoom, sendSecretToPeer],
     )
+
+    const getRestoredRound = useCallback((roundId: number) => {
+        const restored = restoredRoundRef.current
+        return restored?.roundId === roundId ? restored.roundState : null
+    }, [])
+
+    // Runs after the effects of StoreProvider, which registers its dispatch and loads
+    // its own saved state: the room's state wins
+    useEffect(() => {
+        void restoreRoom()
+    }, [restoreRoom])
 
     // Phones drop messages while their screen is locked: check in again on wake up
     useEffect(() => {
@@ -925,6 +1063,7 @@ export const SessionProvider: React.FC<PropsWithChildren> = ({ children }) => {
             attemptRef.current++
             closeTransport()
             ydocRef.current?.destroy()
+            hostDocsRef.current.forEach(doc => doc.destroy())
         },
         [closeTransport],
     )
@@ -950,6 +1089,7 @@ export const SessionProvider: React.FC<PropsWithChildren> = ({ children }) => {
             registerRoundBridge,
             publishGameState,
             publishRoundState,
+            getRestoredRound,
         }),
         [
             view,
@@ -969,6 +1109,7 @@ export const SessionProvider: React.FC<PropsWithChildren> = ({ children }) => {
             registerRoundBridge,
             publishGameState,
             publishRoundState,
+            getRestoredRound,
         ],
     )
 

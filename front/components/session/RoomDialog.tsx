@@ -150,13 +150,22 @@ export const RoomDialog: React.FC<props> = ({ open, onClose }) => {
     return (
         <SheetDialog
             title={`Room ${session.roomCode}`}
-            subtitle={`${session.activeProtocol === "qr" ? "Offline · QR WebRTC" : "Online · Trystero"} · ${session.connectedPlayers.length} connected`}
+            subtitle={
+                session.activeProtocol
+                    ? `${session.activeProtocol === "qr" ? "Offline · QR WebRTC" : "Online · Trystero"} · ${session.connectedPlayers.length} connected`
+                    : "Reopening…"
+            }
             icon={<FiRadio />}
             onClose={onClose}
         >
             <SessionNotice />
 
-            {session.activeProtocol === "trystero" ? (
+            {!session.activeProtocol ? (
+                <div className="pop-border bg-surface rounded-2xl w-full py-10 px-4 flex flex-col items-center gap-2">
+                    <FiRefreshCw className="text-2xl animate-spin text-pop-purple" />
+                    <span className="text-sm font-extrabold">Reopening the room…</span>
+                </div>
+            ) : session.activeProtocol === "trystero" ? (
                 <div className="flex flex-col items-center gap-3 text-center">
                     <p className="text-sm font-semibold text-muted">
                         Friends scan this QR code or enter code{" "}
@@ -275,7 +284,7 @@ export const RoomDialog: React.FC<props> = ({ open, onClose }) => {
                     <ProtocolSelector
                         value={session.protocolPreference}
                         onChange={handleProtocolSwitch}
-                        disabled={switching}
+                        disabled={switching || !session.activeProtocol}
                     />
                 )}
                 {session.error && (

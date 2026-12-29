@@ -58,6 +58,48 @@ describe("CAST_VOTE", () => {
     })
 })
 
+describe("revealing the votes", () => {
+    const reveal: ActionsRound = { type: "REVEAL_VOTES" }
+    const revote: ActionsRound = { type: "START_REVOTE" }
+    const tie = [vote("Alice", "Bob"), vote("Bob", "Alice")]
+
+    test("needs a vote, then closes the vote", () => {
+        expect(start(reveal).votesRevealed).toBe(false)
+
+        const revealed = start(vote("Alice", "Bob"), reveal, vote("Alice", "Carol"))
+        expect(revealed.votesRevealed).toBe(true)
+        expect(revealed.votes).toEqual({ Alice: "Bob" })
+    })
+
+    test("a tie can be voted again, only between the tied players", () => {
+        const state = start(...tie, reveal, revote)
+        expect(state.votesRevealed).toBe(false)
+        expect(state.votes).toEqual({})
+        expect(state.voteCandidates?.slice().sort()).toEqual(["Alice", "Bob"])
+
+        const next = [vote("Carol", "Dave"), vote("Carol", "Bob")].map(
+            action => roundReducer(state, action).votes,
+        )
+        expect(next).toEqual([{}, { Carol: "Bob" }])
+    })
+
+    test("there is no second vote before the reveal, or without a tie", () => {
+        expect(start(...tie, revote).voteCandidates).toBeNull()
+        expect(start(vote("Alice", "Bob"), reveal, revote).voteCandidates).toBeNull()
+    })
+
+    test("an ejection opens a new vote on everyone", () => {
+        const state = start(...tie, reveal, revote, vote("Carol", "Bob"), reveal, {
+            type: "KILL_PLAYER",
+            playerName: "Bob",
+            nextStarterName: "Alice",
+        })
+        expect(state.votesRevealed).toBe(false)
+        expect(state.voteCandidates).toBeNull()
+        expect(state.votes).toEqual({})
+    })
+})
+
 describe("Mr. White", () => {
     const ejectEve: ActionsRound = {
         type: "KILL_PLAYER",

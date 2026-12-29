@@ -68,7 +68,8 @@ There is no ESLint setup.
 
 `components/round/Round.tsx` runs `createRoundSetup` (from `helpers/undercover/`) on the
 controller (`local` or `host`) to pick a random pair, assign roles, and choose the first
-speaker in a single `INIT_ROUND` action. The round store keeps `wordPairIndex` /
+speaker in a single `INIT_ROUND` action. Pairs already played (`State.playedPairs`) are not
+drawn again until all of them have been. The round store keeps `wordPairIndex` /
 `validWordIndex`, so `Distribution.tsx` (via shared `WordCard.tsx`) can show each player
 the word in their own language (`Player.language`, default `fr`).
 
@@ -94,6 +95,15 @@ explicitly under Advanced settings.
 - A room has one player per phone: players are only added by joining, never from the host.
 - Each step waits for every *connected* player (words seen, votes cast), see `splitMissing`
   and `getEjectable`. An offline phone must never block the game.
+- Votes are secret until the host reveals them (`REVEAL_VOTES`): child phones get who has
+  voted, with `HIDDEN_VOTE` instead of the target, and their own vote in `PlayerSecret`. A
+  tie is voted again between the tied players (`START_REVOTE`, `voteCandidates`).
+- Everything written to the `Y.Doc` can be read by every phone. Redact round state in
+  `projectRoundStateForPublic`, and list host-only `State` keys in `PRIVATE_STATE_KEYS`
+  (`playedPairs` would give the current pair away).
+- The host saves its room in `sessionStorage` (`savedRoom.ts`) and reopens it after a
+  reload. It comes back with a new peer ID and a new `Y.Doc`: phones recognize it by its
+  `hostId`, and keep one document per host peer rather than merging them.
 - Read secret words with `usePlayerSecret` (`components/round/`), never from the round
   state: roles and words are blanked out there on child phones.
 - Trystero's `room.ready` does not mean that a relay is reachable. Trystero also throws
@@ -113,9 +123,10 @@ explicitly under Advanced settings.
 - **State changes** go through a typed action in `actions.ts` plus a `case` in the
   matching reducer. Do not mutate state or add another state library.
 - **Persisted state:** the global store is saved to `localStorage` under
-  `OPEN_UNDERCOVER_STATE` and restored for 24h. `HYDRATE` merges the saved state over
-  `initialState`, so **every new `State` field needs a default in `initialState`**, and
-  renaming or retyping a field must still work with old saved data.
+  `OPEN_UNDERCOVER_STATE` and restored for 24h (`playedPairs` never expires). `HYDRATE`
+  merges the saved state over `initialState`, so **every new `State` field needs a default
+  in `initialState`**, and renaming or retyping a field must still work with old saved
+  data.
 - **Player photos** are stored in `Player.photo` as data URLs, so they live in
   `localStorage` with the rest of the state (about 5 MB in total). Always go through
   `helpers/photo`, which shrinks them. `Avatar` looks the photo up by player name.
