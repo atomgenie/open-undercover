@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test"
 
-import { getAvatarColor, getInitials, isPlayerNameValid } from "./player"
+import {
+    getAvatarColor,
+    getInitials,
+    isPlayerNameValid,
+    findSameName,
+    formatNames,
+} from "./player"
 
 describe("getInitials", () => {
     test("returns the uppercased first letter", () => {
@@ -38,4 +44,15 @@ describe("getAvatarColor", () => {
         const colors = new Set(table.map(name => getAvatarColor(name, table)))
         expect(colors.size).toBe(table.length)
     })
+})
+
+test("findSameName ignores the case", () => {
+    expect(findSameName("sam", ["Alex", "Sam"])).toBe("Sam")
+    expect(findSameName("Samy", ["Alex", "Sam"])).toBeUndefined()
+})
+
+test("formatNames stays short", () => {
+    expect(formatNames(["Alice"])).toBe("Alice")
+    expect(formatNames(["Alice", "Bob"])).toBe("Alice & Bob")
+    expect(formatNames(["Alice", "Bob", "Carol"])).toBe("Alice & 2 others")
 })

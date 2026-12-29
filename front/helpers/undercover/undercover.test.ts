@@ -81,3 +81,9 @@ describe("game setup", () => {
         expect(getSetupError(4, 1, true)).toStartWith("Not enough civilians")
     })
 })
+
+test("getSetupError waits for players to join in a room", () => {
+    expect(getSetupError(1, 1, false, true)).toBe("Waiting for 2 more players to join.")
+    expect(getSetupError(2, 1, false)).toBe("Add 1 more player to start.")
+    expect(getSetupError(3, 1, false, true)).toBeNull()
+})

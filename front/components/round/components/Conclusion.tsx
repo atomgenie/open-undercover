@@ -1,7 +1,9 @@
 import { useStoreDispatch, useStoreState } from "helpers/redux"
 import { useRoundDispatcher, useRoundState } from "helpers/redux/round"
+import { useSession } from "helpers/session"
 import {
     getCivilsAlive,
+    getSetupError,
     getUndercoverAlive,
     isCivilsWin,
     isUndercoversWin,
@@ -80,6 +82,7 @@ export const Conclusion: React.FC = () => {
     const dispatcher = useStoreDispatch()
     const roundState = useRoundState()
     const roundDispatch = useRoundDispatcher()
+    const session = useSession()
 
     const civilsAlive = useMemo(
         () => getCivilsAlive(roundState.players),
@@ -147,14 +150,22 @@ export const Conclusion: React.FC = () => {
     ])
 
     useEffect(() => {
-        if (roundState.scoreAdded) return
+        if (!session.isController || roundState.scoreAdded) return
 
         roundDispatch({ type: "SET_SCORE_ADDED" })
         dispatcher({
             type: "ADD_SCORE",
             score: roundScores.map(({ playerName, amount }) => ({ playerName, amount })),
         })
-    }, [roundState.scoreAdded, roundScores])
+    }, [session.isController, roundState.scoreAdded, roundScores])
+
+    // Players can leave a room at any time
+    const setupError = getSetupError(
+        state.players.length,
+        state.undercovers,
+        state.mrWhite,
+        session.isOnline,
+    )
 
     const sortedPlayers = useMemo(
         () => [...state.players].sort((a, b) => b.score - a.score),
@@ -294,13 +305,26 @@ export const Conclusion: React.FC = () => {
                 </div>
             </div>
             <BottomBar>
-                <button
-                    className="pop-border pop-shadow pop-press w-full h-14 rounded-2xl bg-pop-purple text-white flex items-center justify-center gap-3 text-lg font-extrabold uppercase tracking-wide"
-                    onClick={() => roundDispatch({ type: "NEXT_STEP" })}
-                >
-                    <span>Next round</span>
-                    <FiArrowRight strokeWidth={3} />
-                </button>
+                {setupError && session.isController && (
+                    <p className="text-center text-sm font-semibold text-muted">
+                        {setupError}
+                    </p>
+                )}
+                {session.isController ? (
+                    <button
+                        className="pop-border pop-shadow pop-press w-full h-14 rounded-2xl bg-pop-purple text-white flex items-center justify-center gap-3 text-lg font-extrabold uppercase tracking-wide"
+                        disabled={setupError !== null}
+                        onClick={() => roundDispatch({ type: "NEXT_STEP" })}
+                    >
+                        <span>Next round</span>
+                        <FiArrowRight strokeWidth={3} />
+                    </button>
+                ) : (
+                    <div className="pop-border w-full h-14 rounded-2xl bg-surface text-muted flex items-center justify-center text-sm font-extrabold uppercase tracking-wide">
+                        Waiting for {session.hostPlayerName ?? "host"} to start the next
+                        round…
+                    </div>
+                )}
             </BottomBar>
         </div>
     )

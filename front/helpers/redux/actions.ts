@@ -63,6 +63,12 @@ interface RecordStarter {
     playerName: string
 }
 
+/** Remembers a word pair, so it isn't drawn again */
+interface RecordPair {
+    type: "RECORD_PAIR"
+    wordPairIndex: number
+}
+
 interface HydrateAction {
     type: "HYDRATE"
     state: any
@@ -70,6 +76,11 @@ interface HydrateAction {
 
 interface RestartRound {
     type: "RESTART_ROUND"
+}
+
+interface StartHostRoom {
+    type: "START_HOST_ROOM"
+    hostPlayer: Player
 }
 
 interface SetPlayerLanguage {
@@ -89,6 +100,7 @@ export type Actions =
     | CleanAction
     | InitAction
     | StartAction
+    | StartHostRoom
     | SetPlayersAction
     | TriggerDarkMode
     | AddPlayer
@@ -99,6 +111,7 @@ export type Actions =
     | SetContinueAfterMrWhiteGuess
     | AddScore
     | RecordStarter
+    | RecordPair
     | HydrateAction
     | SetPlayerLanguage
     | SetPlayerPhoto

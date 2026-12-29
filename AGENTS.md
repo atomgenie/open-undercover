@@ -44,10 +44,11 @@ There is no ESLint setup.
 | Path                         | Purpose                                                       |
 | ---------------------------- | ------------------------------------------------------------- |
 | `front/pages/`               | `_document.tsx` (`<html lang>`, icons), `_app.tsx` (providers, SW registration), `index.tsx` (router) |
-| `front/components/<feature>` | UI by feature: `starter`, `game-init`, `round`, `game-settings`, `player-photo`, `header`, `dark-mode`, `seo`; shared primitives in `ui/` |
+| `front/components/<feature>` | UI by feature: `starter`, `game-init`, `round`, `game-settings`, `player-photo`, `session`, `header`, `dark-mode`, `seo`; shared primitives in `ui/` |
 | `front/helpers/redux/`       | Global store: React Context + `useReducer`. **Not Redux**, despite the name |
 | `front/helpers/redux/round/` | Per-round store (roles, words, votes, Mr. White guess)        |
-| `front/helpers/undercover/`  | Pure game rules: win conditions, max undercovers, setup validation, weighted starter pick |
+| `front/helpers/session/`     | Multi-phone P2P sync: `SessionProvider`, Y.js `Y.Doc` bridge (`sync.ts`), Trystero & Offline QR WebRTC transports, message chunking & SDP codec |
+| `front/helpers/undercover/`  | Pure game rules: win conditions, max undercovers, setup validation, weighted starter pick, round setup, vote tally, Mr. White guess check |
 | `front/helpers/player/`      | Pure player helpers: initials, name validation, avatar colors |
 | `front/helpers/photo/`       | Player photos: crops a camera frame or image file to a small JPEG data URL |
 | `front/helpers/words/`       | Word pair database `words-i18n.json` (432 pairs, FR/EN/ES) + guide |
@@ -65,10 +66,50 @@ There is no ESLint setup.
 3. `STARTED`: rounds, cycling through `ROUND_STEP` (`helpers/redux/round/actions.ts`):
    `INITIALISATION → DISTRIBUTION → VOTE → CONCLUSION → INITIALISATION…`
 
-`components/round/Round.tsx` picks a random pair and randomly decides which of its two
-words is the civilian one. The round store keeps `wordPairIndex` / `validWordIndex`, so
-`Distribution.tsx` can show each player the word in their own language
-(`Player.language`, default `fr`).
+`components/round/Round.tsx` runs `createRoundSetup` (from `helpers/undercover/`) on the
+controller (`local` or `host`) to pick a random pair, assign roles, and choose the first
+speaker in a single `INIT_ROUND` action. Pairs already played (`State.playedPairs`) are not
+drawn again until all of them have been. The round store keeps `wordPairIndex` /
+`validWordIndex`, so `Distribution.tsx` (via shared `WordCard.tsx`) can show each player
+the word in their own language (`Player.language`, default `fr`).
+
+### Multi-phone mode
+
+`SessionProvider` (`helpers/session/`) wraps `StoreProvider` and supports three modes:
+`local` (single phone), `host` (main phone, always a player), and `client` (child phone).
+`host` runs the exact same reducers as `local` and syncs public `State` / redacted
+`RoundState` over a shared Y.js `Y.Doc` (with photos in a separate `Y.Map` and `darkMode`
+kept device-local), while sending each player's secret word privately over the peer
+channel. `client` phones read from the synced `Y.Doc` through the same `useStoreState` /
+`useRoundState` hooks and forward player intents (join, photo, language, word seen, vote,
+Mr. White guess) to the host. By default the transport uses Trystero (online) with
+automatic fallback to Offline QR WebRTC when no relay answers; users can pick the protocol
+explicitly under Advanced settings.
+
+- `SessionProvider` keeps what the UI sees in one `SessionView`, written only through
+  `update()`. Anything that ends a room or a join goes through `resetSession()`. After an
+  `await`, compare `attemptRef` before touching the session: the user may have cancelled.
+- The host never trusts a phone: `parseClientIntent` (`intent.ts`) validates messages, and
+  `PlayerRoster` (`roster.ts`) maps each connection to the one player it can act for. A
+  per-tab token lets a phone that reloaded take its seat back.
+- A room has one player per phone: players are only added by joining, never from the host.
+- Each step waits for every *connected* player (words seen, votes cast), see `splitMissing`
+  and `getEjectable`. An offline phone must never block the game.
+- Votes are secret until the host reveals them (`REVEAL_VOTES`): child phones get who has
+  voted, with `HIDDEN_VOTE` instead of the target, and their own vote in `PlayerSecret`. A
+  tie is voted again between the tied players (`START_REVOTE`, `voteCandidates`).
+- Everything written to the `Y.Doc` can be read by every phone. Redact round state in
+  `projectRoundStateForPublic`, and list host-only `State` keys in `PRIVATE_STATE_KEYS`
+  (`playedPairs` would give the current pair away).
+- The host saves its room in `sessionStorage` (`savedRoom.ts`) and reopens it after a
+  reload. It comes back with a new peer ID and a new `Y.Doc`: phones recognize it by its
+  `hostId`, and keep one document per host peer rather than merging them.
+- Read secret words with `usePlayerSecret` (`components/round/`), never from the round
+  state: roles and words are blanked out there on child phones.
+- Trystero's `room.ready` does not mean that a relay is reachable. Trystero also throws
+  when joining a room twice, so never open a second transport for the current room.
+- To test, open the app in several browser windows. Isolated browser profiles may need
+  `--disable-features=WebRtcHideLocalIpsWithMdns` to reach each other.
 
 ## Conventions and gotchas
 
@@ -82,9 +123,10 @@ words is the civilian one. The round store keeps `wordPairIndex` / `validWordInd
 - **State changes** go through a typed action in `actions.ts` plus a `case` in the
   matching reducer. Do not mutate state or add another state library.
 - **Persisted state:** the global store is saved to `localStorage` under
-  `OPEN_UNDERCOVER_STATE` and restored for 24h. `HYDRATE` merges the saved state over
-  `initialState`, so **every new `State` field needs a default in `initialState`**, and
-  renaming or retyping a field must still work with old saved data.
+  `OPEN_UNDERCOVER_STATE` and restored for 24h (`playedPairs` never expires). `HYDRATE`
+  merges the saved state over `initialState`, so **every new `State` field needs a default
+  in `initialState`**, and renaming or retyping a field must still work with old saved
+  data.
 - **Player photos** are stored in `Player.photo` as data URLs, so they live in
   `localStorage` with the rest of the state (about 5 MB in total). Always go through
   `helpers/photo`, which shrinks them. `Avatar` looks the photo up by player name.
@@ -128,8 +170,8 @@ Markdown files are excluded (see `front/.prettierignore`).
 - `bun test` with `bun:test` (`describe` / `test` / `expect`). Test files sit next to
   the code as `*.test.ts`.
 - Only pure modules are covered (`helpers/undercover`, `helpers/player`,
-  `helpers/photo`, `helpers/seo`, `helpers/words`). There is no React or DOM test
-  setup. Verify UI changes in the browser.
+  `helpers/photo`, `helpers/seo`, `helpers/words`, `helpers/session`, the round reducer). There is no React
+  or DOM test setup. Verify UI changes in the browser.
 
 ## Git
 

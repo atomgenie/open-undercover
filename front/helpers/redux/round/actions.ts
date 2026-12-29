@@ -1,4 +1,4 @@
-import { PlayerRound } from "types/player"
+import { RoundSetup } from "helpers/undercover"
 
 export enum ROUND_STEP {
     INITIALISATION,
@@ -7,39 +7,45 @@ export enum ROUND_STEP {
     CONCLUSION,
 }
 
-interface SetPlayersRound {
-    type: "SET_PLAYERS_ROUND"
-    players: PlayerRound[]
+interface InitRound extends RoundSetup {
+    type: "INIT_ROUND"
 }
 
 interface NextStepAction {
     type: "NEXT_STEP"
 }
 
-interface SetWords {
-    type: "SET_WORDS"
-    validWord: string
-    undercoverWord: string
-    wordPairIndex: number
-    validWordIndex: 0 | 1
+interface MarkWordSeen {
+    type: "MARK_WORD_SEEN"
+    playerName: string
 }
 
-interface SetRules {
-    type: "SET_RULES"
-    continueAfterMrWhiteGuess: boolean
+interface CastVote {
+    type: "CAST_VOTE"
+    voterName: string
+    /** Null clears the player's current vote */
+    targetName: string | null
+}
+
+/** Shows who voted for whom, and closes the vote */
+interface RevealVotes {
+    type: "REVEAL_VOTES"
+}
+
+/** After a tie: everyone votes again, only between the tied players */
+interface StartRevote {
+    type: "START_REVOTE"
 }
 
 interface KillPlayer {
     type: "KILL_PLAYER"
     playerName: string
+    /** Next speaker if the round continues */
+    nextStarterName: string | null
 }
 
 interface IncrementVoteNumber {
     type: "INCR_VOTE_NB"
-}
-
-interface Reset {
-    type: "RESET"
 }
 
 interface SetScoreAdd {
@@ -48,20 +54,29 @@ interface SetScoreAdd {
 
 interface MrWhiteGuessCorrect {
     type: "MW_GUESS_CORRECT"
+    nextStarterName: string | null
 }
 
 interface MrWhiteGuessWrong {
     type: "MW_GUESS_WRONG"
+    nextStarterName: string | null
+}
+
+interface SubmitMrWhiteGuess {
+    type: "SUBMIT_MR_WHITE_GUESS"
+    guess: string
 }
 
 export type ActionsRound =
-    | SetPlayersRound
+    | InitRound
     | NextStepAction
-    | SetWords
-    | SetRules
+    | MarkWordSeen
+    | CastVote
+    | RevealVotes
+    | StartRevote
     | KillPlayer
     | IncrementVoteNumber
-    | Reset
     | SetScoreAdd
     | MrWhiteGuessCorrect
     | MrWhiteGuessWrong
+    | SubmitMrWhiteGuess

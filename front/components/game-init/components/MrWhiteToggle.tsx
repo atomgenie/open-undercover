@@ -1,6 +1,10 @@
 import { useStoreDispatch, useStoreState } from "helpers/redux"
 
-export const MrWhiteToggle: React.FC = () => {
+interface props {
+    readOnly?: boolean
+}
+
+export const MrWhiteToggle: React.FC<props> = ({ readOnly = false }) => {
     const { mrWhite } = useStoreState()
     const dispatch = useStoreDispatch()
 
@@ -8,10 +12,12 @@ export const MrWhiteToggle: React.FC = () => {
         <button
             role="switch"
             aria-checked={mrWhite}
-            className={`pop-card pop-press p-3 flex flex-col gap-2 text-left ${
+            disabled={readOnly}
+            className={`pop-card ${readOnly ? "" : "pop-press"} p-3 flex flex-col gap-2 text-left disabled:opacity-100 ${
                 mrWhite ? "bg-pop-yellow text-ink" : "bg-surface text-fg"
             }`}
             onClick={() => {
+                if (readOnly) return
                 dispatch({
                     type: "SET_MR_WHITE",
                     enabled: !mrWhite,

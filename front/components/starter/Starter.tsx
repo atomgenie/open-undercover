@@ -1,7 +1,10 @@
+import { useState } from "react"
 import { useStoreDispatch } from "helpers/redux"
-import { FiPlay } from "react-icons/fi"
+import { FiLogIn, FiPlay, FiRadio } from "react-icons/fi"
 import { InstallButton } from "components/header/InstallButton"
 import { BottomBar } from "components/ui/BottomBar"
+import { HostDialog } from "components/session/HostDialog"
+import { JoinDialog } from "components/session/JoinDialog"
 
 const STEPS = [
     {
@@ -21,6 +24,8 @@ const STEP_COLORS = ["bg-pop-yellow", "bg-pop-pink", "bg-pop-mint"]
 
 export const Starter: React.FC = () => {
     const dispatch = useStoreDispatch()
+    const [hostOpen, setHostOpen] = useState(false)
+    const [joinOpen, setJoinOpen] = useState(false)
 
     return (
         <div className="flex-grow flex flex-col overflow-hidden">
@@ -52,7 +57,8 @@ export const Starter: React.FC = () => {
                         </h1>
                         <p className="text-muted text-lg">
                             <strong className="text-fg">Undercover</strong> is the party
-                            game of words, bluff and betrayal. One phone, 3+ friends.
+                            game of words, bluff and betrayal. One phone or everyone on
+                            their own, 3+ friends.
                         </p>
                     </div>
 
@@ -87,10 +93,31 @@ export const Starter: React.FC = () => {
                     }}
                 >
                     <FiPlay className="fill-current" />
-                    <span>Start a game</span>
+                    <span>Play on one phone</span>
                 </button>
+                <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                        type="button"
+                        className="pop-border pop-shadow-sm pop-press h-12 rounded-2xl bg-pop-yellow text-ink flex items-center justify-center gap-2 text-sm font-extrabold uppercase tracking-wide"
+                        onClick={() => setHostOpen(true)}
+                    >
+                        <FiRadio className="text-base" />
+                        <span>Host room</span>
+                    </button>
+                    <button
+                        type="button"
+                        className="pop-border pop-shadow-sm pop-press h-12 rounded-2xl bg-pop-mint text-ink flex items-center justify-center gap-2 text-sm font-extrabold uppercase tracking-wide"
+                        onClick={() => setJoinOpen(true)}
+                    >
+                        <FiLogIn className="text-base" />
+                        <span>Join room</span>
+                    </button>
+                </div>
                 <InstallButton />
             </BottomBar>
+
+            <HostDialog open={hostOpen} onClose={() => setHostOpen(false)} />
+            <JoinDialog open={joinOpen} onClose={() => setJoinOpen(false)} />
         </div>
     )
 }

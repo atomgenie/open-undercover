@@ -1,19 +1,14 @@
+import { useStoreState } from "helpers/redux"
 import { useRoundDispatcher, useRoundState } from "helpers/redux/round"
-import { Language, WORDS } from "helpers/words"
+import { useSession } from "helpers/session"
+import { resolveMrWhiteGuess } from "helpers/undercover"
 import { useState } from "react"
 
-export interface MrWhiteGuessResult {
-    playerName: string
-    isCorrect: boolean
-}
-
-interface props {
-    onGuess: (result: MrWhiteGuessResult) => void
-}
-
-export const MrWhiteGuess: React.FC<props> = ({ onGuess }) => {
+export const MrWhiteGuess: React.FC = () => {
+    const { players } = useStoreState()
     const roundState = useRoundState()
     const roundDispatch = useRoundDispatcher()
+    const session = useSession()
     const [guess, setGuess] = useState("")
 
     const playerName = roundState.mrWhiteGuessing
@@ -22,23 +17,24 @@ export const MrWhiteGuess: React.FC<props> = ({ onGuess }) => {
         return null
     }
 
+    const isMrWhiteOnline = session.connectedPlayers.includes(playerName)
+    const canSubmitHere =
+        !session.isOnline ||
+        session.myPlayerName === playerName ||
+        (session.mode === "host" && !isMrWhiteOnline)
+
     const handleSubmit = () => {
-        const trimmed = guess.trim().toLowerCase()
+        const trimmed = guess.trim()
         if (!trimmed) return
 
-        const pair = WORDS[roundState.wordPairIndex]
-        const langs: Language[] = ["fr", "en", "es"]
-        const isCorrect = langs.some(
-            lang => trimmed === pair[lang][roundState.validWordIndex].toLowerCase(),
-        )
-
-        if (isCorrect) {
-            roundDispatch({ type: "MW_GUESS_CORRECT" })
-        } else {
-            roundDispatch({ type: "MW_GUESS_WRONG" })
+        if (session.mode === "client") {
+            roundDispatch({ type: "SUBMIT_MR_WHITE_GUESS", guess: trimmed })
+            setGuess("")
+            return
         }
 
-        onGuess({ playerName, isCorrect })
+        roundDispatch(resolveMrWhiteGuess(trimmed, roundState, players))
+        setGuess("")
     }
 
     return (
@@ -60,38 +56,46 @@ export const MrWhiteGuess: React.FC<props> = ({ onGuess }) => {
                         Busted, {playerName}!
                     </h2>
                     <p className="font-semibold">
-                        {roundState.continueAfterMrWhiteGuess
-                            ? "You were Mr. White. Guess the civilians' word for bonus points."
-                            : "You were Mr. White. Guess the civilians' word to steal the win."}
+                        {canSubmitHere
+                            ? roundState.continueAfterMrWhiteGuess
+                                ? "You were Mr. White. Guess the civilians' word for bonus points."
+                                : "You were Mr. White. Guess the civilians' word to steal the win."
+                            : `${playerName} was Mr. White and is trying to guess the civilians' word…`}
                     </p>
                 </div>
-                <form
-                    className="w-full flex flex-col gap-3"
-                    onSubmit={e => {
-                        e.preventDefault()
-                        handleSubmit()
-                    }}
-                >
-                    <input
-                        type="text"
-                        autoComplete="off"
-                        autoCapitalize="none"
-                        enterKeyHint="go"
-                        className="pop-border bg-surface text-fg w-full rounded-2xl h-13 px-4 text-lg font-bold text-center outline-none placeholder:text-muted placeholder:font-semibold"
-                        value={guess}
-                        onChange={e => setGuess(e.target.value)}
-                        placeholder="Your guess…"
-                        aria-label="Your guess"
-                        autoFocus
-                    />
-                    <button
-                        type="submit"
-                        className="pop-border pop-shadow pop-press w-full h-13 rounded-2xl bg-pop-purple text-white font-extrabold uppercase tracking-wide"
-                        disabled={!guess.trim()}
+                {canSubmitHere ? (
+                    <form
+                        className="w-full flex flex-col gap-3"
+                        onSubmit={e => {
+                            e.preventDefault()
+                            handleSubmit()
+                        }}
                     >
-                        Submit guess
-                    </button>
-                </form>
+                        <input
+                            type="text"
+                            autoComplete="off"
+                            autoCapitalize="none"
+                            enterKeyHint="go"
+                            className="pop-border bg-surface text-fg w-full rounded-2xl h-13 px-4 text-lg font-bold text-center outline-none placeholder:text-muted placeholder:font-semibold"
+                            value={guess}
+                            onChange={e => setGuess(e.target.value)}
+                            placeholder="Your guess…"
+                            aria-label="Your guess"
+                            autoFocus
+                        />
+                        <button
+                            type="submit"
+                            className="pop-border pop-shadow pop-press w-full h-13 rounded-2xl bg-pop-purple text-white font-extrabold uppercase tracking-wide"
+                            disabled={!guess.trim()}
+                        >
+                            Submit guess
+                        </button>
+                    </form>
+                ) : (
+                    <div className="pop-border bg-surface text-fg rounded-2xl px-4 py-3 text-sm font-extrabold w-full animate-pulse">
+                        Waiting for {playerName}&apos;s guess…
+                    </div>
+                )}
             </div>
         </div>
     )

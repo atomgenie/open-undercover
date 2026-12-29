@@ -3,6 +3,7 @@ import "../styles/globals.css"
 import { useEffect } from "react"
 import Head from "next/head"
 import { StoreProvider } from "helpers/redux/store"
+import { SessionProvider } from "helpers/session"
 import { Header } from "components/header/Header"
 import { DarkMode } from "components/dark-mode"
 import { Seo } from "components/seo"
@@ -26,16 +27,18 @@ const MyApp = ({ Component, pageProps }: any) => {
                 />
             </Head>
             <Seo />
-            <StoreProvider>
-                <DarkMode>
-                    <div className="overflow-hidden flex flex-col flex-1 bg-paper text-fg font-display">
-                        <Header />
-                        <div className="overflow-hidden flex flex-grow flex-col">
-                            <Component {...pageProps} />
+            <SessionProvider>
+                <StoreProvider>
+                    <DarkMode>
+                        <div className="overflow-hidden flex flex-col flex-1 bg-paper text-fg font-display">
+                            <Header />
+                            <div className="overflow-hidden flex flex-grow flex-col">
+                                <Component {...pageProps} />
+                            </div>
                         </div>
-                    </div>
-                </DarkMode>
-            </StoreProvider>
+                    </DarkMode>
+                </StoreProvider>
+            </SessionProvider>
         </>
     )
 }

@@ -17,6 +17,16 @@ export const isPlayerNameValid = (name: string, players: Player[]): boolean => {
     return !players.some(player => player.name === trimmed)
 }
 
+/** Finds a name that only differs by its case: "sam" on a phone is still "Sam" */
+export const findSameName = (name: string, names: string[]): string | undefined =>
+    names.find(other => other.toLowerCase() === name.toLowerCase())
+
+/** "Alice", "Alice & Bob", "Alice & 2 others" */
+export const formatNames = (names: string[]): string => {
+    if (names.length <= 2) return names.join(" & ")
+    return `${names[0]} & ${names.length - 1} others`
+}
+
 const AVATAR_COLORS = [
     "#c4b5fd",
     "#f9a8d4",

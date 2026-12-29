@@ -3,12 +3,29 @@ import {
     Dispatch,
     PropsWithChildren,
     Reducer,
+    useCallback,
     useContext,
+    useEffect,
     useReducer,
 } from "react"
 import { PlayerRound } from "types/player"
 import { ActionsRound, ROUND_STEP } from "./actions"
-import { getCivilsAlive, getUndercoverAlive, isEnd } from "helpers/undercover"
+import {
+    getCivilsAlive,
+    getUndercoverAlive,
+    getVoteTally,
+    isCivilsWin,
+    isEnd,
+    isUndercoversWin,
+} from "helpers/undercover"
+import { useStoreState } from "helpers/redux"
+import { useSession } from "helpers/session"
+
+export type RoundReveal =
+    | { id: number; type: "eject"; playerName: string }
+    | { id: number; type: "mr_white_guess"; playerName: string; isCorrect: boolean }
+
+export type RoundWinner = "civilians" | "undercovers" | "mr_white" | null
 
 export interface RoundState {
     roundStep: ROUND_STEP
@@ -27,9 +44,25 @@ export interface RoundState {
     mrWhiteWin: boolean
     /** Snapshot of the game setting, taken when the round starts */
     continueAfterMrWhiteGuess: boolean
+    /** Player picked to open the current discussion */
+    starterName: string | null
+    /** Players who have confirmed viewing their word (multi-phone mode) */
+    wordSeenBy: string[]
+    /** Active votes for the current elimination: voterName -> targetName */
+    votes: Record<string, string>
+    /** Votes are secret until the host reveals them all at once (multi-phone mode) */
+    votesRevealed: boolean
+    /** Tied players everyone votes between again, or null when anyone can be voted for */
+    voteCandidates: string[] | null
+    /** Latest ejection or Mr. White guess announcement, synced across devices */
+    lastReveal: RoundReveal | null
+    /** Public count of living undercovers + Mr. White (safe when roles are redacted) */
+    undercoversAliveCount: number
+    /** Public outcome flag (safe when roles are redacted) */
+    winner: RoundWinner
 }
 
-const initalState: RoundState = {
+export const initalState: RoundState = {
     roundStep: ROUND_STEP.INITIALISATION,
     players: [],
     validWord: "",
@@ -43,9 +76,17 @@ const initalState: RoundState = {
     mrWhiteGuessedCorrectly: false,
     mrWhiteWin: false,
     continueAfterMrWhiteGuess: false,
+    starterName: null,
+    wordSeenBy: [],
+    votes: {},
+    votesRevealed: false,
+    voteCandidates: null,
+    lastReveal: null,
+    undercoversAliveCount: 0,
+    winner: null,
 }
 
-const StoreRoundContext = createContext<{
+export const StoreRoundContext = createContext<{
     state: RoundState
     dispatcher: Dispatch<ActionsRound>
 }>({
@@ -66,14 +107,24 @@ const getNextRoundStep = (step: ROUND_STEP): ROUND_STEP => {
     }
 }
 
-const reducer: Reducer<RoundState, ActionsRound> = (state, action) => {
+const isVoting = (state: RoundState) =>
+    state.roundStep === ROUND_STEP.VOTE && !state.isEnd && !state.mrWhiteGuessing
+
+export const roundReducer: Reducer<RoundState, ActionsRound> = (state, action) => {
     let newState: RoundState = state
 
     switch (action.type) {
-        case "SET_PLAYERS_ROUND":
+        case "INIT_ROUND":
             newState = {
-                ...state,
+                ...initalState,
+                roundStep: ROUND_STEP.DISTRIBUTION,
                 players: action.players.map(p => ({ ...p, eliminatedAtVote: null })),
+                validWord: action.validWord,
+                undercoverWord: action.undercoverWord,
+                wordPairIndex: action.wordPairIndex,
+                validWordIndex: action.validWordIndex,
+                continueAfterMrWhiteGuess: action.continueAfterMrWhiteGuess,
+                starterName: action.starterName,
             }
             break
         case "NEXT_STEP":
@@ -82,24 +133,69 @@ const reducer: Reducer<RoundState, ActionsRound> = (state, action) => {
                 roundStep: getNextRoundStep(state.roundStep),
             }
             break
-        case "SET_WORDS":
+        case "MARK_WORD_SEEN":
+            if (state.wordSeenBy.includes(action.playerName)) {
+                return state
+            }
             newState = {
                 ...state,
-                undercoverWord: action.undercoverWord,
-                validWord: action.validWord,
-                wordPairIndex: action.wordPairIndex,
-                validWordIndex: action.validWordIndex,
+                wordSeenBy: [...state.wordSeenBy, action.playerName],
             }
-            break
-        case "SET_RULES":
-            newState = {
+            return newState
+        case "CAST_VOTE": {
+            if (!isVoting(state) || state.votesRevealed) {
+                return state
+            }
+            const voter = state.players.find(p => p.name === action.voterName && p.alive)
+            if (!voter) {
+                return state
+            }
+            const nextVotes = { ...state.votes }
+            if (action.targetName === null) {
+                delete nextVotes[action.voterName]
+            } else {
+                const target = state.players.find(
+                    p => p.name === action.targetName && p.alive,
+                )
+                if (!target || target.name === voter.name) {
+                    return state
+                }
+                if (state.voteCandidates && !state.voteCandidates.includes(target.name)) {
+                    return state
+                }
+                nextVotes[action.voterName] = action.targetName
+            }
+            return {
                 ...state,
-                continueAfterMrWhiteGuess: action.continueAfterMrWhiteGuess,
+                votes: nextVotes,
             }
-            break
+        }
+        case "REVEAL_VOTES":
+            if (
+                !isVoting(state) ||
+                getVoteTally(state.votes, state.players).votedPlayers.length === 0
+            ) {
+                return state
+            }
+            return { ...state, votesRevealed: true }
+        case "START_REVOTE": {
+            const { leaders } = getVoteTally(state.votes, state.players)
+            if (!isVoting(state) || !state.votesRevealed || leaders.length < 2) {
+                return state
+            }
+            return {
+                ...state,
+                votes: {},
+                votesRevealed: false,
+                voteCandidates: leaders,
+            }
+        }
         case "KILL_PLAYER":
             if (!state.isEnd) {
                 const killedPlayer = state.players.find(p => p.name === action.playerName)
+                if (!killedPlayer || !killedPlayer.alive) {
+                    return state
+                }
                 const newPlayers = state.players.map(player => {
                     if (player.name !== action.playerName) {
                         return player
@@ -111,10 +207,22 @@ const reducer: Reducer<RoundState, ActionsRound> = (state, action) => {
                         eliminatedAtVote: state.voteNuber,
                     }
                 })
+                const nextRevealId = (state.lastReveal?.id ?? 0) + 1
                 newState = {
                     ...state,
                     players: newPlayers,
-                    mrWhiteGuessing: killedPlayer?.isMrWhite ? killedPlayer.name : null,
+                    votes: {},
+                    votesRevealed: false,
+                    voteCandidates: null,
+                    mrWhiteGuessing: killedPlayer.isMrWhite ? killedPlayer.name : null,
+                    lastReveal: killedPlayer.isMrWhite
+                        ? state.lastReveal
+                        : {
+                              id: nextRevealId,
+                              type: "eject",
+                              playerName: killedPlayer.name,
+                          },
+                    starterName: action.nextStarterName,
                 }
             } else {
                 newState = state
@@ -126,22 +234,28 @@ const reducer: Reducer<RoundState, ActionsRound> = (state, action) => {
                 voteNuber: state.voteNuber + 1,
             }
             break
-        case "RESET":
-            newState = initalState
-            break
         case "SET_SCORE_ADDED":
             newState = {
                 ...state,
                 scoreAdded: true,
             }
             break
-        case "MW_GUESS_CORRECT":
+        case "MW_GUESS_CORRECT": {
+            const nextRevealId = (state.lastReveal?.id ?? 0) + 1
+            const guesser = state.mrWhiteGuessing ?? ""
             if (state.continueAfterMrWhiteGuess) {
                 // Mr. White keeps the bonus, but the round goes on as usual
                 newState = {
                     ...state,
                     mrWhiteGuessing: null,
                     mrWhiteGuessedCorrectly: true,
+                    lastReveal: {
+                        id: nextRevealId,
+                        type: "mr_white_guess",
+                        playerName: guesser,
+                        isCorrect: true,
+                    },
+                    starterName: action.nextStarterName,
                 }
                 break
             }
@@ -151,24 +265,57 @@ const reducer: Reducer<RoundState, ActionsRound> = (state, action) => {
                 mrWhiteGuessing: null,
                 mrWhiteGuessedCorrectly: true,
                 mrWhiteWin: true,
-                isEnd: true,
+                lastReveal: {
+                    id: nextRevealId,
+                    type: "mr_white_guess",
+                    playerName: guesser,
+                    isCorrect: true,
+                },
             }
-            return newState
-        case "MW_GUESS_WRONG":
+            break
+        }
+        case "MW_GUESS_WRONG": {
+            const nextRevealId = (state.lastReveal?.id ?? 0) + 1
+            const guesser = state.mrWhiteGuessing ?? ""
             newState = {
                 ...state,
                 mrWhiteGuessing: null,
+                lastReveal: {
+                    id: nextRevealId,
+                    type: "mr_white_guess",
+                    playerName: guesser,
+                    isCorrect: false,
+                },
+                starterName: action.nextStarterName,
             }
             break
+        }
+        case "SUBMIT_MR_WHITE_GUESS":
+            // Handled by controller/session layer before reducing to MW_GUESS_CORRECT/WRONG
+            return state
     }
 
-    if (newState.players.length > 0 && !newState.mrWhiteGuessing) {
+    if (newState.players.length > 0) {
         const civilsAlives = getCivilsAlive(newState.players)
         const undercoversAlives = getUndercoverAlive(newState.players)
+        const ended =
+            newState.mrWhiteWin ||
+            (!newState.mrWhiteGuessing && isEnd(undercoversAlives, civilsAlives))
+        const winner: RoundWinner = newState.mrWhiteWin
+            ? "mr_white"
+            : ended
+              ? isCivilsWin(undercoversAlives)
+                  ? "civilians"
+                  : isUndercoversWin(undercoversAlives, civilsAlives)
+                    ? "undercovers"
+                    : null
+              : null
 
         newState = {
             ...newState,
-            isEnd: isEnd(undercoversAlives, civilsAlives),
+            undercoversAliveCount: undercoversAlives,
+            isEnd: ended,
+            winner,
         }
     }
 
@@ -176,10 +323,66 @@ const reducer: Reducer<RoundState, ActionsRound> = (state, action) => {
 }
 
 export const StoreRoundProvider: React.FC<PropsWithChildren> = ({ children }) => {
-    const [state, dispatch] = useReducer(reducer, initalState)
+    const { roundId } = useStoreState()
+    const session = useSession()
+    const [localState, localDispatch] = useReducer(
+        roundReducer,
+        initalState,
+        initial => ({
+            ...initial,
+            // The host's page was reloaded in the middle of this round
+            ...session.getRestoredRound(roundId),
+        }),
+    )
+
+    useEffect(() => {
+        return session.registerRoundBridge(localDispatch)
+    }, [session.registerRoundBridge])
+
+    useEffect(() => {
+        if (session.mode === "host") {
+            session.publishRoundState(localState, roundId)
+        }
+    }, [localState, roundId, session.mode, session.publishRoundState])
+
+    const dispatcher: Dispatch<ActionsRound> = useCallback(
+        action => {
+            if (session.mode !== "client") {
+                localDispatch(action)
+                return
+            }
+
+            switch (action.type) {
+                case "MARK_WORD_SEEN":
+                    session.sendIntent({ type: "MARK_WORD_SEEN" })
+                    return
+                case "CAST_VOTE":
+                    session.sendIntent({
+                        type: "CAST_VOTE",
+                        targetName: action.targetName,
+                        voteNumber: session.syncedRound?.roundState.voteNuber ?? 0,
+                    })
+                    return
+                case "SUBMIT_MR_WHITE_GUESS":
+                    session.sendIntent({
+                        type: "SUBMIT_MR_WHITE_GUESS",
+                        guess: action.guess,
+                    })
+                    return
+            }
+        },
+        [session.mode, session.sendIntent, session.syncedRound],
+    )
+
+    // Child phones never fall back to `localState`, which may hold their own local game
+    const syncedState =
+        session.syncedRound?.roundId === roundId
+            ? session.syncedRound.roundState
+            : initalState
+    const effectiveState = session.mode === "client" ? syncedState : localState
 
     return (
-        <StoreRoundContext.Provider value={{ state, dispatcher: dispatch }}>
+        <StoreRoundContext.Provider value={{ state: effectiveState, dispatcher }}>
             {children}
         </StoreRoundContext.Provider>
     )

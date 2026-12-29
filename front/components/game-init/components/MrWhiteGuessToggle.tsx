@@ -1,7 +1,11 @@
 import { useStoreDispatch, useStoreState } from "helpers/redux"
 
+interface props {
+    readOnly?: boolean
+}
+
 /** Variant rule: a correct Mr. White guess scores without ending the round */
-export const MrWhiteGuessToggle: React.FC = () => {
+export const MrWhiteGuessToggle: React.FC<props> = ({ readOnly = false }) => {
     const { mrWhite, continueAfterMrWhiteGuess } = useStoreState()
     const dispatch = useStoreDispatch()
 
@@ -13,8 +17,10 @@ export const MrWhiteGuessToggle: React.FC = () => {
         <button
             role="switch"
             aria-checked={continueAfterMrWhiteGuess}
-            className="pop-card pop-press bg-surface text-fg p-3 flex items-center gap-3 text-left animate-fade-in"
+            disabled={readOnly}
+            className={`pop-card ${readOnly ? "" : "pop-press"} bg-surface text-fg p-3 flex items-center gap-3 text-left animate-fade-in disabled:opacity-100`}
             onClick={() => {
+                if (readOnly) return
                 dispatch({
                     type: "SET_CONTINUE_AFTER_MR_WHITE_GUESS",
                     enabled: !continueAfterMrWhiteGuess,

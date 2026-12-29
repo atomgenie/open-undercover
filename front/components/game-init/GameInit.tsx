@@ -1,4 +1,5 @@
 import { useStoreDispatch, useStoreState } from "helpers/redux"
+import { useSession } from "helpers/session"
 import { isPlayerNameValid } from "helpers/player"
 import { canStartGame, getSetupError } from "helpers/undercover"
 import { useMemo, useRef, useState } from "react"
@@ -9,13 +10,17 @@ import { MrWhiteGuessToggle } from "./components/MrWhiteGuessToggle"
 import { Undercovers } from "./components/Undercovers"
 import { BottomBar } from "components/ui/BottomBar"
 import { TeamSummary } from "./components/TeamSummary"
+import { RoomBanner } from "components/session/RoomBanner"
+import { RoomDialog } from "components/session/RoomDialog"
 
 export const GameInit: React.FC = () => {
     const state = useStoreState()
     const dispatch = useStoreDispatch()
+    const session = useSession()
     const inputRef = useRef<HTMLInputElement>(null)
 
     const [name, setName] = useState("")
+    const [roomOpen, setRoomOpen] = useState(false)
 
     const isNameValid = useMemo(
         () => isPlayerNameValid(name, state.players),
@@ -26,7 +31,7 @@ export const GameInit: React.FC = () => {
         name.trim() !== "" && state.players.some(player => player.name === name.trim())
 
     const handleAddPlayer = () => {
-        if (!isNameValid) {
+        if (!isNameValid || session.isOnline) {
             return
         }
 
@@ -45,10 +50,11 @@ export const GameInit: React.FC = () => {
         state.players.length,
         state.undercovers,
         state.mrWhite,
+        session.isOnline,
     )
 
     const handleStart = () => {
-        if (!canStart) {
+        if (!canStart || !session.isController) {
             return
         }
 
@@ -56,6 +62,8 @@ export const GameInit: React.FC = () => {
             type: "START",
         })
     }
+
+    const readOnly = !session.isController
 
     return (
         <div className="flex-grow flex flex-col overflow-hidden">
@@ -69,39 +77,46 @@ export const GameInit: React.FC = () => {
                         ?
                     </h1>
 
-                    <form
-                        className="pop-card bg-surface flex items-center gap-2 p-1.5 pl-4 focus-within:-translate-y-0.5 transition-transform"
-                        onSubmit={e => {
-                            e.preventDefault()
-                            handleAddPlayer()
-                        }}
-                    >
-                        <input
-                            ref={inputRef}
-                            type="text"
-                            autoComplete="off"
-                            autoCapitalize="words"
-                            enterKeyHint="done"
-                            maxLength={24}
-                            className="flex-grow min-w-0 bg-transparent text-base font-semibold outline-none placeholder:text-muted"
-                            value={name}
-                            onChange={e => setName(e.target.value)}
-                            placeholder="Add a player…"
-                            aria-label="Player name"
-                        />
-                        <button
-                            className="pop-border pop-press h-11 w-11 flex-shrink-0 rounded-xl bg-pop-mint text-ink flex items-center justify-center text-2xl"
-                            disabled={!isNameValid}
-                            type="submit"
-                            aria-label="Add player"
-                        >
-                            <FiPlus strokeWidth={3} />
-                        </button>
-                    </form>
-                    {isDuplicate && (
-                        <p className="-mt-3 text-sm font-semibold text-pop-red animate-fade-in">
-                            {name.trim()} is already playing.
-                        </p>
+                    <RoomBanner onOpenRoom={() => setRoomOpen(true)} />
+
+                    {/* In a room, players join from their own phone */}
+                    {!session.isOnline && (
+                        <>
+                            <form
+                                className="pop-card bg-surface flex items-center gap-2 p-1.5 pl-4 focus-within:-translate-y-0.5 transition-transform"
+                                onSubmit={e => {
+                                    e.preventDefault()
+                                    handleAddPlayer()
+                                }}
+                            >
+                                <input
+                                    ref={inputRef}
+                                    type="text"
+                                    autoComplete="off"
+                                    autoCapitalize="words"
+                                    enterKeyHint="done"
+                                    maxLength={24}
+                                    className="flex-grow min-w-0 bg-transparent text-base font-semibold outline-none placeholder:text-muted"
+                                    value={name}
+                                    onChange={e => setName(e.target.value)}
+                                    placeholder="Add a player…"
+                                    aria-label="Player name"
+                                />
+                                <button
+                                    className="pop-border pop-press h-11 w-11 flex-shrink-0 rounded-xl bg-pop-mint text-ink flex items-center justify-center text-2xl"
+                                    disabled={!isNameValid}
+                                    type="submit"
+                                    aria-label="Add player"
+                                >
+                                    <FiPlus strokeWidth={3} />
+                                </button>
+                            </form>
+                            {isDuplicate && (
+                                <p className="-mt-3 text-sm font-semibold text-pop-red animate-fade-in">
+                                    {name.trim()} is already playing.
+                                </p>
+                            )}
+                        </>
                     )}
 
                     {state.players.length > 0 ? (
@@ -121,10 +136,10 @@ export const GameInit: React.FC = () => {
                             Roles
                         </h2>
                         <div className="grid grid-cols-2 gap-3">
-                            <Undercovers />
-                            <MrWhiteToggle />
+                            <Undercovers readOnly={readOnly} />
+                            <MrWhiteToggle readOnly={readOnly} />
                         </div>
-                        <MrWhiteGuessToggle />
+                        <MrWhiteGuessToggle readOnly={readOnly} />
                     </section>
                 </div>
             </div>
@@ -136,15 +151,28 @@ export const GameInit: React.FC = () => {
                 ) : (
                     <TeamSummary />
                 )}
-                <button
-                    className="pop-border pop-shadow pop-press w-full h-14 rounded-2xl bg-pop-purple text-white flex items-center justify-center gap-3 text-lg font-extrabold uppercase tracking-wide"
-                    disabled={!canStart}
-                    onClick={handleStart}
-                >
-                    <span>Let's play</span>
-                    <FiPlay className="fill-current" />
-                </button>
+                {session.isController ? (
+                    <button
+                        className="pop-border pop-shadow pop-press w-full h-14 rounded-2xl bg-pop-purple text-white flex items-center justify-center gap-3 text-lg font-extrabold uppercase tracking-wide"
+                        disabled={!canStart}
+                        onClick={handleStart}
+                    >
+                        <span>Let's play</span>
+                        <FiPlay className="fill-current" />
+                    </button>
+                ) : (
+                    <div className="pop-border w-full h-14 rounded-2xl bg-surface text-muted flex items-center justify-center gap-2 text-sm font-extrabold uppercase tracking-wide">
+                        <span>
+                            Waiting for {session.hostPlayerName ?? "host"} to start…
+                        </span>
+                    </div>
+                )}
             </BottomBar>
+
+            <RoomDialog
+                open={roomOpen && session.mode === "host"}
+                onClose={() => setRoomOpen(false)}
+            />
         </div>
     )
 }

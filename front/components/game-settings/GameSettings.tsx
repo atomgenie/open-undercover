@@ -1,6 +1,7 @@
 import { useStoreDispatch, useStoreState } from "helpers/redux"
+import { useSession } from "helpers/session"
 import { isPlayerNameValid } from "helpers/player"
-import { canStartGame, getSetupError } from "helpers/undercover"
+import { canStartGame, getSetupError, MIN_PLAYERS } from "helpers/undercover"
 import { useEffect, useMemo, useState } from "react"
 import {
     FiCheck,
@@ -24,6 +25,7 @@ interface props {
 export const GameSettings: React.FC<props> = ({ open, onClose }) => {
     const { players, undercovers, mrWhite } = useStoreState()
     const dispatch = useStoreDispatch()
+    const session = useSession()
 
     const [name, setName] = useState("")
 
@@ -34,10 +36,19 @@ export const GameSettings: React.FC<props> = ({ open, onClose }) => {
         [players.length, undercovers, mrWhite],
     )
 
-    const errorMessage = getSetupError(players.length, undercovers, mrWhite)
+    const errorMessage = getSetupError(
+        players.length,
+        undercovers,
+        mrWhite,
+        session.isOnline,
+    )
+
+    // In a room, the missing players can only join once this dialog is closed. The next
+    // round doesn't start until the setup is valid.
+    const canClose = isValid || session.isOnline
 
     const handleClose = () => {
-        if (!isValid) {
+        if (!canClose) {
             return
         }
         setName("")
@@ -64,7 +75,7 @@ export const GameSettings: React.FC<props> = ({ open, onClose }) => {
     }
 
     const handleAddPlayer = () => {
-        if (!isNameValid) {
+        if (!isNameValid || session.isOnline) {
             return
         }
 
@@ -116,7 +127,7 @@ export const GameSettings: React.FC<props> = ({ open, onClose }) => {
                     <button
                         className="pop-border pop-shadow-sm pop-press h-10 w-10 flex items-center justify-center rounded-xl bg-surface text-xl"
                         onClick={handleClose}
-                        disabled={!isValid}
+                        disabled={!canClose}
                         aria-label="Close settings"
                     >
                         <FiX />
@@ -134,38 +145,43 @@ export const GameSettings: React.FC<props> = ({ open, onClose }) => {
                             </span>
                         </div>
 
-                        <form
-                            className="pop-card bg-surface flex items-center gap-2 p-1.5 pl-4"
-                            onSubmit={e => {
-                                e.preventDefault()
-                                handleAddPlayer()
-                            }}
-                        >
-                            <input
-                                type="text"
-                                autoComplete="off"
-                                autoCapitalize="words"
-                                enterKeyHint="done"
-                                maxLength={24}
-                                className="flex-grow min-w-0 bg-transparent text-base font-semibold outline-none placeholder:text-muted"
-                                value={name}
-                                onChange={e => setName(e.target.value)}
-                                placeholder="New player name"
-                                aria-label="New player name"
-                            />
-                            <button
-                                type="submit"
-                                className="pop-border pop-press h-10 w-10 flex-shrink-0 flex items-center justify-center rounded-xl bg-pop-mint text-ink text-xl"
-                                disabled={!isNameValid}
-                                aria-label="Add player"
+                        {/* In a room, players join from their own phone */}
+                        {!session.isOnline && (
+                            <form
+                                className="pop-card bg-surface flex items-center gap-2 p-1.5 pl-4"
+                                onSubmit={e => {
+                                    e.preventDefault()
+                                    handleAddPlayer()
+                                }}
                             >
-                                <FiPlus strokeWidth={3} />
-                            </button>
-                        </form>
+                                <input
+                                    type="text"
+                                    autoComplete="off"
+                                    autoCapitalize="words"
+                                    enterKeyHint="done"
+                                    maxLength={24}
+                                    className="flex-grow min-w-0 bg-transparent text-base font-semibold outline-none placeholder:text-muted"
+                                    value={name}
+                                    onChange={e => setName(e.target.value)}
+                                    placeholder="New player name"
+                                    aria-label="New player name"
+                                />
+                                <button
+                                    type="submit"
+                                    className="pop-border pop-press h-10 w-10 flex-shrink-0 flex items-center justify-center rounded-xl bg-pop-mint text-ink text-xl"
+                                    disabled={!isNameValid}
+                                    aria-label="Add player"
+                                >
+                                    <FiPlus strokeWidth={3} />
+                                </button>
+                            </form>
+                        )}
 
                         {players.length > 1 && (
                             <p className="text-xs font-semibold text-muted">
-                                Players reveal their word and are listed in this order.
+                                {session.isOnline
+                                    ? `New players join with the room code. A game needs at least ${MIN_PLAYERS}.`
+                                    : "Players reveal their word and are listed in this order."}
                             </p>
                         )}
 
@@ -214,6 +230,10 @@ export const GameSettings: React.FC<props> = ({ open, onClose }) => {
                                     </div>
                                     <button
                                         className={iconButtonClass}
+                                        disabled={
+                                            session.mode === "host" &&
+                                            player.name === session.hostPlayerName
+                                        }
                                         onClick={() =>
                                             dispatch({
                                                 type: "DELETE_PLAYER",
@@ -266,7 +286,7 @@ export const GameSettings: React.FC<props> = ({ open, onClose }) => {
                         <button
                             className="pop-border pop-shadow pop-press w-full sm:flex-1 h-12 flex-shrink-0 flex items-center justify-center gap-2 rounded-2xl bg-pop-purple text-white font-extrabold uppercase tracking-wide"
                             onClick={handleClose}
-                            disabled={!isValid}
+                            disabled={!canClose}
                         >
                             <FiCheck strokeWidth={3} />
                             <span>Done</span>
